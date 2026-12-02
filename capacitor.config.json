@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.stravix86.chessbookreader",
+  "appName": "Chess Book Reader",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "css" }
+  }
+}

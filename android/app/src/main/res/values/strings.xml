@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Chess Book Reader</string>
+    <string name="title_activity_main">Chess Book Reader</string>
+    <string name="package_name">io.github.stravix86.chessbookreader</string>
+    <string name="custom_url_scheme">io.github.stravix86.chessbookreader</string>
+</resources>
