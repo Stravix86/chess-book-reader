@@ -12,17 +12,67 @@ import { IconBoard } from './Icons';
 export type SheetState = 'closed' | 'half' | 'full';
 
 const CLOSED_H = 52;
-const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+/** the stylesheet's own (tap) transition */
+const SETTLE_MS = 550;
+
+/*
+ * The sheet settles like the iOS dock pill: a spring that starts at the finger's speed,
+ * so a flick carries straight on into the settle with no change of pace.
+ */
+const RESPONSE = 0.42; // s: the spring's period, as iOS describes springs
+const DAMPING = 0.84; // < 1: a hint of overshoot
+const W0 = (2 * Math.PI) / RESPONSE;
+const WD = W0 * Math.sqrt(1 - DAMPING * DAMPING);
+
+/** Offset from the target and velocity after `t` s, starting at `x0` px moving at `v0` px/s. */
+function spring(x0: number, v0: number, t: number) {
+  const e = Math.exp(-DAMPING * W0 * t);
+  const b = (v0 + DAMPING * W0 * x0) / WD;
+  const c = Math.cos(WD * t);
+  const s = Math.sin(WD * t);
+  return {
+    x: e * (x0 * c + b * s),
+    v: e * ((b * WD - DAMPING * W0 * x0) * c - (x0 * WD + DAMPING * W0 * b) * s),
+  };
+}
+
+/**
+ * Keyframes (one per 60th of a second) for a spring from `from` to `to`, and their
+ * duration in ms. Overshoot past `to` is rubber-banded to at most about `give` px, so a
+ * hard flick only bounces a little (and never pushes the closed sheet off the screen).
+ */
+export function springFrames(from: number, to: number, v0: number, give: number) {
+  const step = 1 / 60;
+  const xs: number[] = [];
+  const dir = Math.sign(to - from) || Math.sign(v0) || 1;
+  for (let t = 0; t < 1.2; t += step) {
+    const { x, v } = spring(from - to, v0, t);
+    const over = x * dir;
+    xs.push(to + (over > 0 ? rubber(over, give) * dir : x));
+    if (t > 0.05 && Math.abs(x) < 0.4 && Math.abs(v) < 8) break;
+  }
+  xs.push(to);
+  return { frames: xs.map((y) => ({ transform: `translate3d(0, ${y}px, 0)` })), duration: (xs.length - 1) * step * 1000 };
+}
+
+/** iOS-style rubber banding past an end: the further out, the harder it pulls. */
+function rubber(over: number, dim: number) {
+  const c = 0.55;
+  return (1 - 1 / ((Math.abs(over) * c) / dim + 1)) * dim * Math.sign(over);
+}
 
 interface Sample {
   t: number;
   v: number;
 }
 
-function speedOf(samples: Sample[]) {
-  const a = samples[0];
+/** Speed (per ms) over the last ~80 ms of samples; 0 if the pointer stopped before letting go. */
+function speedOf(samples: Sample[], now = samples[samples.length - 1]?.t ?? 0) {
   const b = samples[samples.length - 1];
-  return a && b && b.t > a.t ? (b.v - a.v) / (b.t - a.t) : 0;
+  if (!b || now - b.t > 80) return 0;
+  let a = b;
+  for (let i = samples.length - 2; i >= 0 && b.t - samples[i].t <= 80; i--) a = samples[i];
+  return b.t > a.t ? (b.v - a.v) / (b.t - a.t) : 0;
 }
 
 /** Keep receiving the pointer's events when it leaves the handle. */
@@ -66,9 +116,9 @@ export function useSheetDrag(sheet: SheetState, setSheet: (s: SheetState) => voi
     heights: Record<SheetState, number>;
     moved: boolean;
     samples: Sample[];
-    frame: number;
   } | null>(null);
   const settleId = useRef(0);
+  const settleMs = useRef(SETTLE_MS);
   const [settled, setSettled] = useState(sheet);
 
   useEffect(() => {
@@ -77,26 +127,18 @@ export function useSheetDrag(sheet: SheetState, setSheet: (s: SheetState) => voi
       setSettled(sheet);
       return;
     }
-    const t = setTimeout(() => setSettled(sheet), 360);
+    const t = setTimeout(() => setSettled(sheet), settleMs.current);
+    settleMs.current = SETTLE_MS;
     return () => clearTimeout(t);
   }, [sheet, settled]);
 
   const cycle = () => setSheet(sheet === 'closed' ? 'half' : sheet === 'half' ? 'full' : 'closed');
-
-  const place = () => {
-    const d = drag.current;
-    const el = ref.current;
-    if (!d || !el) return;
-    d.frame = 0;
-    el.style.transform = `translate3d(0, ${d.off}px, 0)`;
-  };
 
   const release = (e: RPointerEvent<HTMLElement> | null) => {
     const d = drag.current;
     const el = ref.current;
     drag.current = null;
     if (!d || !el) return;
-    if (d.frame) cancelAnimationFrame(d.frame);
     if (!d.moved) {
       el.style.transition = '';
       el.style.transform = '';
@@ -105,20 +147,21 @@ export function useSheetDrag(sheet: SheetState, setSheet: (s: SheetState) => voi
     }
     // where to come to rest: the nearest stop after the flick carries on a little
     const h = d.full - d.off;
-    const speed = -speedOf(d.samples); // px/ms, upwards positive
+    const speed = -speedOf(d.samples, e?.timeStamp); // px/ms, upwards positive
     const projected = h + speed * 200;
     let target: SheetState = 'closed';
     for (const k of ['closed', 'half', 'full'] as SheetState[])
       if (Math.abs(d.heights[k] - projected) < Math.abs(d.heights[target] - projected)) target = k;
     // Start the settle animation first (it runs off the main thread), then let React
-    // catch up: the re-render can't delay or stutter the sheet.
+    // catch up: the re-render can't delay or stutter the sheet. The spring starts at the
+    // finger's speed (capped, so a wild flick doesn't fling it far past the stop).
     const from = d.off;
     const to = d.full - d.heights[target];
-    const dist = Math.abs(to - from);
-    const v = Math.abs(speed);
-    const duration = Math.max(160, Math.min(420, v > 0.4 ? (dist / v) * 2.2 : 180 + dist * 0.4));
+    const v0 = Math.max(-6000, Math.min(6000, -speed * 1000));
+    const { frames, duration } = springFrames(from, to, v0, target === 'half' ? 24 : 10);
+    settleMs.current = duration;
     el.style.transform = `translate3d(0, ${to}px, 0)`;
-    const anim = el.animate([{ transform: `translate3d(0, ${from}px, 0)` }, { transform: `translate3d(0, ${to}px, 0)` }], { duration, easing: EASE });
+    const anim = el.animate(frames, { duration, easing: 'linear' });
     const id = ++settleId.current;
     // hand the position back to the stylesheet once the new state is on the page
     const done = () => {
@@ -145,24 +188,27 @@ export function useSheetDrag(sheet: SheetState, setSheet: (s: SheetState) => voi
       el.style.transition = 'none';
       el.style.transform = `translate3d(0, ${off0}px, 0)`;
       const full = el.offsetHeight;
-      drag.current = { y0: e.clientY, off0, off: off0, full, heights: measureHeights(el, full), moved: false, samples: [{ t: e.timeStamp, v: off0 }], frame: 0 };
+      drag.current = { y0: e.clientY, off0, off: off0, full, heights: measureHeights(el, full), moved: false, samples: [{ t: e.timeStamp, v: off0 }] };
       capture(e);
     },
     onPointerMove: (e: RPointerEvent<HTMLElement>) => {
       const d = drag.current;
-      if (!d) return;
+      const el = ref.current;
+      if (!d || !el) return;
       const dy = e.clientY - d.y0;
       if (!d.moved && Math.abs(dy) < 5) return;
       d.moved = true;
       let off = d.off0 + dy;
       const max = d.full - CLOSED_H;
-      // a little resistance past the ends
-      if (off < 0) off = off / 3;
-      if (off > max) off = max + (off - max) / 3;
+      // resistance past the ends
+      if (off < 0) off = rubber(off, d.full * 0.15);
+      if (off > max) off = max + rubber(off - max, CLOSED_H * 2);
       d.off = off;
       d.samples.push({ t: e.timeStamp, v: off });
-      if (d.samples.length > 6) d.samples.shift();
-      if (!d.frame) d.frame = requestAnimationFrame(place);
+      if (d.samples.length > 12) d.samples.shift();
+      // straight onto the sheet, in this frame: browsers already deliver pointer moves
+      // once a frame, and waiting for the next one would leave the sheet a frame behind
+      el.style.transform = `translate3d(0, ${off}px, 0)`;
     },
     onPointerUp: (e: RPointerEvent<HTMLElement>) => release(e),
     onPointerCancel: () => release(null),

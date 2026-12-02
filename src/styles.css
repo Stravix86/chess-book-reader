@@ -2257,6 +2257,23 @@ kbd {
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     padding-bottom: env(safe-area-inset-bottom);
   }
+  /* below the sheet's edge, so a spring's small bounce past "full" shows no gap */
+  .sheet::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 48px;
+    background: var(--surface);
+  }
+  /* the same spring the sheet settles with after a drag (dragPanels.tsx) */
+  @supports (transition-timing-function: linear(0, 1)) {
+    .sheet {
+      transition: transform 0.55s
+        linear(0, 0.0322, 0.1106, 0.2132, 0.3251, 0.4361, 0.5399, 0.633, 0.7136, 0.7817, 0.8377, 0.8827, 0.9181, 0.9454, 0.9659, 0.9808, 0.9914, 0.9986, 1.0032, 1.0059, 1.0073, 1.0077, 1.0075, 1.0069, 1.0062, 1.0053, 1.0044, 1.0036, 1.0029, 1.0023, 1);
+    }
+  }
   .sheet-probe {
     position: absolute;
     left: 0;
