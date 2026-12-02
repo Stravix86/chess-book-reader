@@ -1,4 +1,5 @@
 import type { BookMeta, Diagram, MoveLink, PageRecord, Rect, SquareDoubt, TextChunk } from '../types';
+import { isBusy, quiet } from './quiet';
 import * as db from './db';
 import { openPdf, closePdf, outline as pdfOutline, pageSizes, pageText, type OutlineItem, type PDFDocumentProxy } from './pdf';
 import { openEpub, loadChapter, assetUrl, type EpubBook } from './epub';
@@ -132,7 +133,6 @@ const measureCtx = (() => {
   return c;
 })();
 
-const idle = () => new Promise<void>((r) => ('requestIdleCallback' in window ? requestIdleCallback(() => r(), { timeout: 200 }) : setTimeout(r, 16)));
 
 export class BookSession {
   state: SessionState;
@@ -241,6 +241,7 @@ export class BookSession {
       const u = this.nextUnit();
       if (u === null) break;
       try {
+        await quiet();
         const rec = this.state.pdf ? await this.analyzePdfPage(u) : await this.analyzeChapter(u);
         if (this.closed) return;
         this.records.set(u, rec);
@@ -254,7 +255,8 @@ export class BookSession {
       this.set({ scan: { ...this.state.scan, done: this.records.size }, scanErrors: this.errors() });
       this.publishDiagrams();
       this.scheduleRelink();
-      await idle();
+      // the next page waits until the user leaves the app alone for a moment
+      await quiet();
     }
     this.scanning = false;
     if (this.closed) return;
@@ -528,6 +530,7 @@ export class BookSession {
       }
       if (u % 8 === 7) {
         await new Promise((r) => setTimeout(r, 0));
+        if (isBusy()) await quiet();
         if (token !== this.relinkToken || this.closed) return;
       }
     }
@@ -763,6 +766,7 @@ async function analyzeImageUrl(url: string) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  await quiet();
   const boards = await vision.detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
   if (!boards.length) return null;
   return { boards, canvas };

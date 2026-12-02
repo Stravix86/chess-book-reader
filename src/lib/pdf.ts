@@ -1,4 +1,5 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { isBusy, quiet } from './quiet';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
 import type { TextChunk } from '../types';
@@ -46,13 +47,18 @@ export async function pageSizes(doc: PDFDocumentProxy): Promise<{ w: number; h: 
 }
 
 /** Render a page into a canvas with the given CSS-pixel width. */
-export async function renderPage(page: PDFPageProxy, canvas: HTMLCanvasElement, pixelWidth: number) {
+/**
+ * Draw a page at a width in pixels. With `background`, the drawing (done in short slices
+ * on the main thread) pauses while the user is dragging or scrolling.
+ */
+export async function renderPage(page: PDFPageProxy, canvas: HTMLCanvasElement, pixelWidth: number, background = false) {
   const base = page.getViewport({ scale: 1 });
   const scale = pixelWidth / base.width;
   const vp = page.getViewport({ scale });
   canvas.width = Math.round(vp.width);
   canvas.height = Math.round(vp.height);
   const task = page.render({ canvas, viewport: vp });
+  if (background) task.onContinue = (cont: () => void) => (isBusy() ? void quiet().then(cont) : cont());
   await task.promise;
   return task;
 }

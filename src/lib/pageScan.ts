@@ -1,11 +1,15 @@
 import { renderPage, type PDFPageProxy } from './pdf';
 import { vision, VisionError } from './vision/client';
 import type { DetectedBoard } from './vision/protocol';
+import { quiet } from './quiet';
 
 const mean = (bs: DetectedBoard[]) => bs.reduce((a, b) => a + b.confidence, 0) / Math.max(1, bs.length);
 
 async function scanAt(page: PDFPageProxy, canvas: HTMLCanvasElement, width: number) {
-  await renderPage(page, canvas, width);
+  await quiet();
+  await renderPage(page, canvas, width, true);
+  // reading a page's pixels is one long step on the main thread: not mid-gesture
+  await quiet();
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   return vision.detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
 }
