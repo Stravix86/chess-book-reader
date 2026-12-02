@@ -86,7 +86,19 @@ jobs:
           mkdir -p ../out
           cp "$src" "../out/ChessBookReader-${{ steps.version.outputs.name }}.apk"
 
-      - uses: actions/upload-artifact@v5
+      - name: Check the APK
+        run: |
+          apk=$(ls out/*.apk)
+          # the web app is inside
+          unzip -l "$apk" | grep -q 'assets/public/index.html'
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$signer" verify --print-certs "$apk" | tee certs.txt
+          # signed with the app's own key (its public certificate's fingerprint)
+          if [[ "$HAS_KEY" == "true" ]]; then
+            grep -qi 'SHA-256 digest: 2fca5d49499073ccb8f682935b1bb13db35cd2704ac40faa4c0db74da8b2cfc4' certs.txt
+          fi
+
+      - uses: actions/upload-artifact@v7
         with:
           name: ChessBookReader-${{ steps.version.outputs.name }}
           path: out/*.apk
