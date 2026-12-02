@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBack } from '../lib/back';
+import { tick } from '../lib/native';
 import type { Square } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
@@ -102,6 +104,7 @@ export function BoardPanel(props: Props) {
     }
     // chessground has already moved the piece: put it back if the move is refused
     if (!board.tryMove(orig, dest)) cg.current?.set({ fen });
+    else tick();
   }, []);
 
   const promote = (role: string | null) => {
@@ -109,8 +112,10 @@ export function BoardPanel(props: Props) {
     setPromo(null);
     if (!p) return;
     if (!role || !board.tryMove(p.from, p.to, role)) cg.current?.set({ fen });
+    else tick();
   };
   useEffect(() => setPromo(null), [fen]);
+  useBack(!!promo, () => promote(null));
 
   // the user's own arrows and circles belong to one position; and the move is animated
   // now, so background work waits a moment
