@@ -1,0 +1,477 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Square } from 'chess.js';
+import type { Api } from 'chessground/api';
+import type { Config } from 'chessground/config';
+import type { DrawBrushes, DrawShape } from 'chessground/draw';
+import type { Key } from 'chessground/types';
+import { Board, pieceSrc } from './Board';
+import type { Diagram } from '../types';
+import type { BoardApi } from '../lib/useBoard';
+import { engine, evalToBar, formatEval, type EngineState } from '../lib/engine';
+import { setSettings, useSettings } from '../lib/settings';
+import { fenMoveNumber, fenSide, positionProblems, safeChess } from '../lib/chess';
+import {
+  IconBack, IconCheck, IconCopy, IconEdit, IconExternal, IconFirst, IconFlip, IconLast, IconLocate, IconNext, IconSpark, IconUndo, IconWarn,
+} from './Icons';
+
+interface Props {
+  board: BoardApi;
+  diagram: Diagram | null;
+  sourceLabel: string;
+  engineOn: boolean;
+  onToggleEngine: () => void;
+  onEditPosition: (() => void) | null;
+  /** The scanned diagram this line starts from, when it still needs checking */
+  review: Diagram | null;
+  onConfirm: (() => void) | null;
+  onShowInBook: (() => void) | null;
+  onPrevDiagram: (() => void) | null;
+  onNextDiagram: (() => void) | null;
+  compact?: boolean;
+}
+
+/** Added to chessground's own brushes (merged into them, so the defaults stay). */
+const ENGINE_BRUSHES = {
+  engine: { key: 'en', color: '#1f6fd6', opacity: 0.85, lineWidth: 11 },
+  engineAlt: { key: 'ea', color: '#1f6fd6', opacity: 0.4, lineWidth: 8 },
+} as unknown as DrawBrushes;
+
+function useEngine(): EngineState {
+  const [s, setS] = useState<EngineState>(engine.state);
+  useEffect(() => engine.subscribe(setS), []);
+  return s;
+}
+
+export function BoardPanel(props: Props) {
+  const { board, engineOn } = props;
+  const settings = useSettings();
+  const eng = useEngine();
+  const [toast, setToast] = useState<string | null>(null);
+  const fen = board.fen;
+  const problems = useMemo(() => positionProblems(fen), [fen]);
+  const playable = problems.length === 0;
+  const game = useMemo(() => safeChess(fen), [fen]);
+  // analysis of an unchecked, uncertain scan waits until the user has looked at it
+  const [anyway, setAnyway] = useState<string | null>(null);
+  const reviewId = props.review?.id ?? null;
+  const gated = !!props.review && anyway !== reviewId;
+  const atDiagram = board.state.idx === 0;
+
+  // engine follows the board
+  useEffect(() => {
+    engine.multiPv = settings.engineLines;
+    engine.maxDepth = settings.engineDepth;
+    if (engineOn && playable && !gated && game && !game.isGameOver()) engine.analyze(fen);
+    else if (engineOn) engine.stop();
+  }, [engineOn, fen, playable, gated, game, settings.engineLines, settings.engineDepth]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 1600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const engineLive = engineOn && !gated && eng.fen === fen && eng.lines.length > 0;
+  const best = engineLive ? eng.lines[0] : undefined;
+
+  // ---- the board (chessground, the lichess board)
+  const cg = useRef<Api | null>(null);
+  const [promo, setPromo] = useState<{ from: string; to: string; color: 'w' | 'b' } | null>(null);
+  const turn = fenSide(fen) === 'w' ? 'white' : 'black';
+  const live = useRef({ game, board, fen });
+  live.current = { game, board, fen };
+
+  const dests = useMemo(() => {
+    const m = new Map<Key, Key[]>();
+    if (!game || !playable) return m;
+    for (const mv of game.moves({ verbose: true })) {
+      const list = m.get(mv.from as Key) ?? [];
+      list.push(mv.to as Key);
+      m.set(mv.from as Key, list);
+    }
+    return m;
+  }, [game, playable]);
+
+  const onMove = useCallback((orig: Key, dest: Key) => {
+    const { game, board, fen } = live.current;
+    const piece = game?.get(orig as Square);
+    if (piece?.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
+      setPromo({ from: orig, to: dest, color: piece.color });
+      return;
+    }
+    // chessground has already moved the piece: put it back if the move is refused
+    if (!board.tryMove(orig, dest)) cg.current?.set({ fen });
+  }, []);
+
+  const promote = (role: string | null) => {
+    const p = promo;
+    setPromo(null);
+    if (!p) return;
+    if (!role || !board.tryMove(p.from, p.to, role)) cg.current?.set({ fen });
+  };
+  useEffect(() => setPromo(null), [fen]);
+
+  // the user's own arrows and circles belong to one position
+  useEffect(() => cg.current?.setShapes([]), [fen]);
+
+  // squares the scanner was unsure about
+  const custom = useMemo(() => {
+    const m = new Map<Key, string>();
+    if (props.review?.doubts && atDiagram) for (const d of props.review.doubts) m.set(d.sq as Key, 'doubt');
+    return m;
+  }, [props.review, atDiagram]);
+
+  const autoShapes = useMemo<DrawShape[]>(() => {
+    if (!engineLive || !settings.engineArrows) return [];
+    return eng.lines
+      .slice(0, 3)
+      .filter((l) => l.pv[0])
+      .map((l, i) => ({ orig: l.pv[0].slice(0, 2) as Key, dest: l.pv[0].slice(2, 4) as Key, brush: i === 0 ? 'engine' : 'engineAlt' }))
+      .reverse();
+  }, [engineLive, eng.lines, settings.engineArrows]);
+
+  const lm = board.lastMove;
+  const config = useMemo<Config>(
+    () => ({
+      fen,
+      orientation: board.state.orientation,
+      turnColor: turn,
+      check: !!game?.inCheck(),
+      lastMove: lm ? [lm.uci.slice(0, 2) as Key, lm.uci.slice(2, 4) as Key] : undefined,
+      coordinates: settings.coordinates,
+      animation: { enabled: true, duration: 220 },
+      highlight: { lastMove: true, check: true, custom },
+      movable: { free: false, color: playable && game ? turn : undefined, dests, showDests: true, events: { after: onMove } },
+      premovable: { enabled: false },
+      draggable: { enabled: true, showGhost: true },
+      selectable: { enabled: true },
+      drawable: {
+        enabled: true,
+        autoShapes,
+        brushes: ENGINE_BRUSHES,
+      },
+    }),
+    [fen, board.state.orientation, turn, game, lm, settings.coordinates, custom, playable, dests, onMove, autoShapes],
+  );
+
+  const copyFen = async () => {
+    try {
+      await navigator.clipboard.writeText(fen);
+      setToast('FEN copied');
+    } catch {
+      setToast('Copy failed');
+    }
+  };
+
+  const moves = board.state.line.moves;
+  const startFen = board.state.line.start;
+  const doubts = props.review?.doubts?.length ?? 0;
+  const diverged = board.state.divergedAt !== null;
+
+  const status = (() => {
+    if (!playable) return null;
+    if (!game) return null;
+    if (game.isCheckmate()) return game.turn() === 'w' ? 'Checkmate — Black wins' : 'Checkmate — White wins';
+    if (game.isStalemate()) return 'Stalemate';
+    if (game.isDraw()) return 'Draw';
+    return null;
+  })();
+
+  return (
+    <div className={`board-panel ${props.compact ? 'compact' : ''}`}>
+      <div className="bp-head">
+        <div className="bp-source">
+          <span className="bp-source-label">{props.sourceLabel}</span>
+          <span className="bp-turn">
+            <span className={`turn-dot ${fenSide(fen)}`} />
+            {fenSide(fen) === 'w' ? 'White' : 'Black'} to move
+          </span>
+        </div>
+        <div className="bp-head-actions">
+          {props.onShowInBook && (
+            <button className="icon-btn" onClick={props.onShowInBook} title="Show in book">
+              <IconLocate />
+            </button>
+          )}
+          {props.onEditPosition && (
+            <button className="icon-btn" onClick={props.onEditPosition} title="Edit position (correct the diagram)">
+              <IconEdit />
+            </button>
+          )}
+          <button className="icon-btn" onClick={copyFen} title="Copy FEN">
+            <IconCopy />
+          </button>
+          <a
+            className="icon-btn"
+            href={`https://lichess.org/analysis/standard/${fen.replace(/ /g, '_')}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open in Lichess"
+          >
+            <IconExternal />
+          </a>
+        </div>
+      </div>
+
+      {props.review && playable && (
+        <div className="review-card" role="region" aria-label="Check the scanned position">
+          <div className="review-text">
+            <IconWarn size={16} />
+            <span>
+              <b>Does this match the book?</b>{' '}
+              {doubts
+                ? `The scanner wasn’t sure about ${doubts === 1 ? 'one square' : `${doubts} squares`}${atDiagram ? ' (outlined)' : ''}.`
+                : 'This diagram was hard to read.'}{' '}
+              {gated && engineOn ? 'Analysis starts once you’ve checked it.' : ''}
+            </span>
+          </div>
+          <div className="review-actions">
+            {props.onConfirm && (
+              <button className="btn primary sm" onClick={props.onConfirm}>
+                <IconCheck size={15} /> Looks right
+              </button>
+            )}
+            {props.onEditPosition && (
+              <button className="btn ghost sm" onClick={props.onEditPosition}>
+                <IconEdit size={15} /> Fix position
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {!playable && (
+        <button className="notice error" onClick={props.onEditPosition ?? undefined}>
+          <IconWarn size={16} />
+          <span>
+            <b>Not a legal position:</b> {problems[0]}. {props.onEditPosition ? 'Tap to fix it.' : ''}
+          </span>
+        </button>
+      )}
+
+      <div className="bp-board-row">
+        {engineOn && (
+          <div className="eval-bar" title={best ? formatEval(best) : ''} data-flipped={board.state.orientation === 'black'}>
+            <div className="eval-fill" style={{ height: `${evalToBar(best) * 100}%` }} />
+            <span className={`eval-num ${evalToBar(best) >= 0.5 ? 'w' : 'b'}`}>{best ? formatEval(best).replace('+', '') : ''}</span>
+          </div>
+        )}
+        <div className="bp-board">
+          <Board config={config} theme={settings.boardTheme} onApi={(a) => (cg.current = a)} />
+          {promo && (
+            <PromotionPicker
+              square={promo.to}
+              color={promo.color}
+              orientation={board.state.orientation}
+              onPick={promote}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="bp-controls">
+        <button className="icon-btn" onClick={() => board.go(0)} disabled={board.state.idx === 0} title="Start (Home)">
+          <IconFirst />
+        </button>
+        <button className="icon-btn big" onClick={() => board.go(board.state.idx - 1)} disabled={board.state.idx === 0} title="Previous move (←)">
+          <IconBack size={22} />
+        </button>
+        <button className="icon-btn big" onClick={() => board.go(board.state.idx + 1)} disabled={board.state.idx >= moves.length} title="Next move (→)">
+          <IconNext size={22} />
+        </button>
+        <button className="icon-btn" onClick={() => board.go(moves.length)} disabled={board.state.idx >= moves.length} title="End (End)">
+          <IconLast />
+        </button>
+        <span className="spacer" />
+        <button className="icon-btn" onClick={board.flip} title="Flip board (F)">
+          <IconFlip />
+        </button>
+        {(props.onPrevDiagram || props.onNextDiagram) && (
+          <div className="diagram-stepper">
+            <button className="chip-btn" onClick={props.onPrevDiagram ?? undefined} disabled={!props.onPrevDiagram} title="Previous diagram (P)">
+              ‹ Diagram
+            </button>
+            <button className="chip-btn" onClick={props.onNextDiagram ?? undefined} disabled={!props.onNextDiagram} title="Next diagram (N)">
+              Diagram ›
+            </button>
+          </div>
+        )}
+      </div>
+
+      <section className="bp-section engine">
+        <div className="bp-section-head">
+          <label className="switch">
+            <input type="checkbox" role="switch" aria-checked={engineOn} checked={engineOn} onChange={props.onToggleEngine} />
+            <span className="switch-track">
+              <span className="switch-thumb" />
+            </span>
+            <span className="switch-label">
+              <IconSpark size={15} /> Engine
+            </span>
+          </label>
+          {engineOn && (
+            <span className="engine-meta">
+              {eng.status === 'loading' && 'Loading Stockfish…'}
+              {eng.status === 'error' && <span className="err">{eng.error}</span>}
+              {(eng.status === 'thinking' || eng.status === 'done') && eng.fen === fen && (
+                <>
+                  depth {eng.depth}
+                  {eng.status === 'thinking' && <span className="pulse" />}
+                </>
+              )}
+            </span>
+          )}
+          {engineOn && (
+            <select
+              className="mini-select"
+              value={settings.engineLines}
+              onChange={(e) => setSettings({ engineLines: Number(e.target.value) })}
+              title="Number of lines"
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? 'line' : 'lines'}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {engineOn && (
+          <div className="engine-lines">
+            {status && <div className="engine-empty">{status}</div>}
+            {!status && !playable && <div className="engine-empty">Fix the position to analyse it.</div>}
+            {!status && playable && gated && (
+              <div className="engine-empty gated">
+                <span>Check the scanned position first — analysing a misread diagram gives misleading results.</span>
+                <button className="chip-btn" onClick={() => setAnyway(reviewId)}>
+                  Analyse anyway
+                </button>
+              </div>
+            )}
+            {!status && playable && !gated && !engineLive && eng.status !== 'error' && (
+              <div className="engine-empty">
+                <span className="pulse" /> Thinking…
+              </div>
+            )}
+            {engineLive &&
+              eng.lines.map((l) => (
+                <div className="engine-line" key={l.multipv}>
+                  <span className={`eval-pill ${(l.mate ?? l.cp ?? 0) >= 0 ? 'w' : 'b'}`}>{formatEval(l)}</span>
+                  <span className="pv">
+                    {l.san.slice(0, 12).map((m, i) => {
+                      const before = i === 0 ? fen : l.san[i - 1].fen;
+                      const num = fenSide(before) === 'w' ? `${fenMoveNumber(before)}.` : i === 0 ? `${fenMoveNumber(before)}…` : '';
+                      return (
+                        <button key={i} className="pv-move" onClick={() => board.playLine(l.san.slice(0, i + 1))} title="Play this line on the board">
+                          {num && <span className="num">{num}</span>}
+                          {m.san}
+                        </button>
+                      );
+                    })}
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
+        {!engineOn && <p className="hint">Turn on Stockfish to see the evaluation and best lines. Press <kbd>E</kbd>.</p>}
+      </section>
+
+      <section className="bp-section moves">
+        <div className="bp-section-head">
+          <h3>Moves</h3>
+          {diverged && (
+            <button className="chip-btn accent" onClick={board.backToBook} title="Return to the moves from the book">
+              <IconUndo size={14} /> Back to book line
+            </button>
+          )}
+        </div>
+        <MoveList board={board} startFen={startFen} />
+      </section>
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+/** Lichess-style promotion choice: a column of pieces on the promotion square's file. */
+function PromotionPicker({
+  square,
+  color,
+  orientation,
+  onPick,
+}: {
+  square: string;
+  color: 'w' | 'b';
+  orientation: 'white' | 'black';
+  onPick: (role: string | null) => void;
+}) {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]);
+  const col = orientation === 'white' ? file : 7 - file;
+  const fromTop = (orientation === 'white') === (rank === 8);
+  return (
+    <div className="promo-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onPick(null)}>
+      {['q', 'n', 'r', 'b'].map((role, i) => {
+        const row = fromTop ? i : 7 - i;
+        return (
+          <button
+            key={role}
+            className="promo-piece"
+            style={{ left: `${col * 12.5}%`, top: `${row * 12.5}%` }}
+            onClick={() => onPick(role)}
+            title={{ q: 'Queen', n: 'Knight', r: 'Rook', b: 'Bishop' }[role]}
+          >
+            <img src={pieceSrc(color === 'w' ? role.toUpperCase() : role)} alt="" draggable={false} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function MoveList({ board, startFen }: { board: BoardApi; startFen: string }) {
+  const moves = board.state.line.moves;
+  const ref = useRef<HTMLDivElement>(null);
+  const div = board.state.divergedAt;
+  useEffect(() => {
+    // scroll only the list itself, never the surrounding panel
+    const box = ref.current;
+    const el = box?.querySelector<HTMLElement>('.mv-item.current');
+    if (!box || !el) return;
+    const top = el.offsetTop - box.offsetTop;
+    if (top < box.scrollTop) box.scrollTop = top - 4;
+    else if (top + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + el.offsetHeight - box.clientHeight + 4;
+  }, [board.state.idx]);
+  if (!moves.length)
+    return (
+      <div className="move-list empty" ref={ref}>
+        <p className="hint">Drag a piece or tap a square to play a move. Moves written in the book are clickable in the text.</p>
+      </div>
+    );
+  let fen = startFen;
+  const items = moves.map((m, i) => {
+    const before = i === 0 ? startFen : moves[i - 1].fen;
+    fen = m.fen;
+    const side = fenSide(before);
+    const showNum = side === 'w' || i === 0;
+    const num = showNum ? `${fenMoveNumber(before)}${side === 'w' ? '.' : '…'}` : '';
+    const fromBook = m.linkId !== undefined;
+    return (
+      <button
+        key={i}
+        className={`mv-item ${board.state.idx === i + 1 ? 'current' : ''} ${fromBook ? 'book' : 'own'} ${div !== null && i >= div ? 'explore' : ''}`}
+        onClick={() => board.go(i + 1)}
+      >
+        {num && <span className="num">{num}</span>}
+        {m.san}
+      </button>
+    );
+  });
+  void fen;
+  return (
+    <div className="move-list" ref={ref}>
+      <button className={`mv-item start ${board.state.idx === 0 ? 'current' : ''}`} onClick={() => board.go(0)}>
+        Start
+      </button>
+      {items}
+    </div>
+  );
+}

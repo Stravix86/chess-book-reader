@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8"><title>A Short Chess Primer</title>
+<style>
+@page { size: 148mm 210mm; margin: 17mm 15mm 18mm; }
+* { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: Georgia, 'Times New Roman', serif; font-size: 10.5pt; line-height: 1.5; color: #111; }
+h1 { font-size: 22pt; margin: 30mm 0 4mm; font-weight: normal; letter-spacing: -0.5px; }
+h2 { font-size: 14pt; margin: 0 0 4mm; font-weight: bold; break-before: page; }
+.sub { font-style: italic; color: #444; margin-bottom: 20mm; }
+p { margin: 0 0 3mm; text-align: justify; hyphens: auto; }
+.moves { font-weight: bold; }
+.diagram { margin: 4mm auto 5mm; width: 58mm; break-inside: avoid; }
+@font-face { font-family: 'Chess Merida'; src: url('fonts/MERIFONT.TTF'); }
+.mboard { font-family: 'Chess Merida'; font-size: 16.5pt; line-height: 1; text-align: center; white-space: pre; letter-spacing: 0; }
+.sq { position: relative; }
+.hatch .sq.d { background: repeating-linear-gradient(45deg, #000 0 0.35px, #fff 0.35px 1.5px); }
+.gray .sq.d { background: #b8b8b8; }
+.pc { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-family: 'Arial Unicode MS'; font-size: 19.5pt; line-height: 1; color: #000; }
+.pc.under { color: #fff; }
+figcaption { text-align: center; font-style: italic; font-size: 9.5pt; margin-top: 2mm; }
+.toc li { margin-bottom: 1.5mm; }
+</style></head><body>
+<h1>A Short Chess Primer</h1>
+<div class="sub">Five lessons with diagrams — a sample book for Chess Book Reader</div>
+<p>This little book is here so you can try the reader. Every diagram can be opened on the board, and every move written in the text can be clicked. Turn on the engine whenever you want a second opinion.</p>
+<ol class="toc"><li>The Opera Game</li><li>The back-rank mate</li><li>The Lucena position</li><li>An Italian opening</li><li>A smothered king</li></ol>
+
+<h2>1. The Opera Game</h2>
+<p>In 1858, during a performance at the Paris opera, Paul Morphy played a casual game against two strong amateurs consulting together. It has become the most famous lesson in rapid development ever played.</p>
+<p class="moves">1.e4 e5 2.Nf3 d6 3.d4 Bg4 4.dxe5 Bxf3 5.Qxf3 dxe5 6.Bc4 Nf6 7.Qb3 Qe7 8.Nc3 c6 9.Bg5 b5</p>
+<p>White has given up the bishop pair, but every one of his pieces is now active, while Black still has his kingside asleep. Black's last move, 9...b5, tries to chase the bishop away. Morphy simply ignores it.</p>
+<figure class="diagram"><div class="mboard">1222222223<br>4tM*+lV*T5<br>4O*+*WoOo5<br>4*+o+*M*+5<br>4+o+*O*B*5<br>4*+b+p+*+5<br>4+qN*+*+*5<br>4pPp+*PpP5<br>4R*+*K*+r5<br>7888888889</div><figcaption>White to move</figcaption></figure>
+<p class="moves">10.Nxb5! cxb5 11.Bxb5+ Nbd7 12.O-O-O</p>
+<p>The rook arrives on the d-file with gain of time. After 12...Rd8 13.Rxd7! Rxd7 14.Rd1 Qe6 White has every piece pointed at d7.</p>
+<p>The finish is a model of economy: 15.Bxd7+ Nxd7 16.Qb8+!! Nxb8 17.Rd8# and the rook delivers mate with the support of the bishop on g5.</p>
+
+<h2>2. The back-rank mate</h2>
+<p>A king that hides behind its own unmoved pawns can become a prisoner. When the back rank is only defended by the king, a single rook or queen can end the game.</p>
+<figure class="diagram"><div class="mboard">1222222223<br>4*+*+*+l+5<br>4+*+*+oOo5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4*+*+*PpP5<br>4+*+r+*K*5<br>7888888889</div><figcaption>White to move</figcaption></figure>
+<p>Here 1.Rd8# is immediate. The pawns on f7, g7 and h7 take away every flight square. Making "luft" with ...h6 or ...g6 at a quiet moment is the usual cure.</p>
+
+<h2>3. The Lucena position</h2>
+<p>The most important position in rook endings. White's king shelters in front of his pawn, but it cannot step out without being checked from the side. The winning method is called <i>building a bridge</i>.</p>
+<figure class="diagram"><div class="mboard">1222222223<br>4*K*L*+*+5<br>4+p+*+*+*5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4t+*+*+*+5<br>4+*R*+*+*5<br>7888888889</div><figcaption>White to play and win</figcaption></figure>
+<p class="moves">1.Rd1+ Ke7 2.Rd4!</p>
+<p>The rook goes to the fourth rank so that it can later block the checks. Black waits with 2...Ra1 and now 3.Kc7 Rc1+ 4.Kb6 Rb1+ 5.Kc6 Rc1+ 6.Kb5 Rb1+ 7.Rb4 and the bridge is complete: the pawn will promote.</p>
+
+<h2>4. An Italian opening</h2>
+<p>Classical development: knights before bishops, castle early, and fight for the centre with pawns.</p>
+<p class="moves">1.e4 e5 2.♘f3 ♘c6 3.♗c4 ♗c5 4.c3 ♘f6 5.d4 exd4 6.cxd4 ♗b4+</p>
+<figure class="diagram"><div class="mboard">1222222223<br>4t+vWl+*T5<br>4OoOo+oOo5<br>4*+m+*M*+5<br>4+*+*+*+*5<br>4*VbPp+*+5<br>4+*+*+n+*5<br>4pP*+*PpP5<br>4RnBqK*+r5<br>7888888889</div><figcaption>White to move</figcaption></figure>
+<p>White should not fear the check. The calm 7.Bd2 Bxd2+ 8.Nbxd2 d5 leads to a balanced game with a strong centre for White. Try the engine here and compare its suggestions with the book.</p>
+
+<h2>5. A smothered king</h2>
+<p>When the king is surrounded by its own pieces, a knight can give mate on its own. In this position the knight on e7 is already giving check.</p>
+<figure class="diagram"><div class="mboard">1222222223<br>4t+v+*+lT5<br>4OoO*NoOo5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4*+*+*+*+5<br>4+*+*+*+*5<br>4pPp+*PpP5<br>4R*B*K*+r5<br>7888888889</div><figcaption>Black to move</figcaption></figure>
+<p>Black has only one legal move, 1...Kf8, and the knight is free to keep annoying the king. Use the board to find White's best continuation, then check your idea with the engine.</p>
+<p>FEN for the curious: 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1</p>
+</body></html>

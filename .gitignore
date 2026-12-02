@@ -1,0 +1,10 @@
+node_modules
+dist
+public/engine
+public/pdfjs
+.DS_Store
+dev-fixtures
+*.tsbuildinfo
+.vercel
+.env*
+.claude
