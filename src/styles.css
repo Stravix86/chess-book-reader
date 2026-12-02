@@ -98,6 +98,38 @@ body,
 #root {
   height: 100%;
 }
+/* touch: no grey flash on taps, no text selection or copy menu when a control is
+   long-pressed, and no pull-to-refresh or bounce of the whole page */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  overscroll-behavior: none;
+}
+button,
+[role='button'],
+.topbar,
+.sheet-handle,
+.cg-board-wrap,
+img {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* in the Android app: the strip under the status bar matches the top bar, and no
+   background blurs (costly in Android's WebView; the top bar has nothing behind it) */
+.native body {
+  background: linear-gradient(var(--surface) var(--sat), var(--bg) var(--sat));
+}
+.native .topbar {
+  background: var(--surface);
+  backdrop-filter: none;
+}
+.native .modal-backdrop,
+.native .drop-overlay {
+  backdrop-filter: none;
+}
 body {
   box-sizing: border-box;
   padding-top: var(--sat);
@@ -176,15 +208,19 @@ kbd {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.btn.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+@media (hover: hover) {
+  .btn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
 }
 .btn.ghost {
   background: var(--surface-2);
   color: var(--text);
 }
-.btn.ghost:hover:not(:disabled) {
-  background: var(--surface-3);
+@media (hover: hover) {
+  .btn.ghost:hover:not(:disabled) {
+    background: var(--surface-3);
+  }
 }
 .btn.sm {
   height: 32px;
@@ -205,9 +241,11 @@ kbd {
   transition: background 0.15s, color 0.15s;
   flex: none;
 }
-.icon-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
+@media (hover: hover) {
+  .icon-btn:hover:not(:disabled) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
 }
 .icon-btn.on {
   color: var(--accent-text);
@@ -229,8 +267,10 @@ kbd {
   color: var(--text-2);
   white-space: nowrap;
 }
-.chip-btn:hover:not(:disabled) {
-  background: var(--surface-3);
+@media (hover: hover) {
+  .chip-btn:hover:not(:disabled) {
+    background: var(--surface-3);
+  }
 }
 .chip-btn.accent {
   background: var(--accent-soft);
@@ -241,8 +281,10 @@ kbd {
   font-weight: 500;
   margin-top: 18px;
 }
-.link-btn:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .link-btn:hover {
+    text-decoration: underline;
+  }
 }
 
 .segmented {
@@ -520,9 +562,11 @@ kbd {
   position: relative;
   transition: transform 0.2s, box-shadow 0.2s;
 }
-.book-open:hover .cover {
-  transform: translateY(-3px);
-  box-shadow: 0 14px 30px rgba(30, 20, 0, 0.18);
+@media (hover: hover) {
+  .book-open:hover .cover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 30px rgba(30, 20, 0, 0.18);
+  }
 }
 .cover img {
   width: 100%;
@@ -720,8 +764,10 @@ kbd {
   border-radius: 8px;
   white-space: nowrap;
 }
-.page-indicator:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .page-indicator:hover {
+    background: var(--surface-2);
+  }
 }
 .page-form {
   display: flex;
@@ -815,9 +861,11 @@ kbd {
   line-height: 1.35;
   color: var(--text-2);
 }
-.toc-item:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
+@media (hover: hover) {
+  .toc-item:hover:not(:disabled) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
 }
 .toc-item.on {
   background: var(--accent-soft);
@@ -904,8 +952,10 @@ kbd {
   text-align: left;
   transition: background 0.12s, border-color 0.12s;
 }
-.dg-card:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .dg-card:hover {
+    background: var(--surface-2);
+  }
 }
 .dg-card.on {
   border-color: var(--accent);
@@ -1056,9 +1106,11 @@ kbd {
 .pdf-scroll.dim .move-hit {
   mix-blend-mode: screen;
 }
-.move-hit:hover {
-  background: var(--move-hover);
-  box-shadow: inset 0 -2px 0 var(--accent);
+@media (hover: hover) {
+  .move-hit:hover {
+    background: var(--move-hover);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
 }
 .move-hit.active {
   background: var(--move-active);
@@ -1074,9 +1126,11 @@ kbd {
   outline-offset: 4px;
   transition: outline-color 0.15s, background 0.15s;
 }
-.diagram-hit:hover {
-  outline-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+@media (hover: hover) {
+  .diagram-hit:hover {
+    outline-color: color-mix(in srgb, var(--accent) 70%, transparent);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
 }
 .diagram-hit.active {
   outline-color: var(--accent);
@@ -1229,8 +1283,10 @@ kbd {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.mv:hover {
-  background: var(--move-hover);
+@media (hover: hover) {
+  .mv:hover {
+    background: var(--move-hover);
+  }
 }
 .mv.active {
   background: var(--move-active);
@@ -1258,8 +1314,10 @@ kbd {
   outline-offset: 3px;
   transition: outline-color 0.15s;
 }
-.dg-wrap:hover .dg-hit {
-  outline-color: color-mix(in srgb, var(--accent) 70%, transparent);
+@media (hover: hover) {
+  .dg-wrap:hover .dg-hit {
+    outline-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  }
 }
 .dg-wrap.active .dg-hit {
   outline: 3px solid var(--accent);
@@ -1415,8 +1473,10 @@ kbd {
   box-shadow: var(--shadow-pop);
   transition: width 0.15s, color 0.15s;
 }
-.panel-resizer.closed:hover .panel-tab {
-  color: var(--accent);
+@media (hover: hover) {
+  .panel-resizer.closed:hover .panel-tab {
+    color: var(--accent);
+  }
 }
 .right-panel > .board-panel {
   width: var(--right-w);
@@ -1812,9 +1872,11 @@ kbd {
   border-radius: 4px;
   white-space: nowrap;
 }
-.pv-move:hover {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+@media (hover: hover) {
+  .pv-move:hover {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
 }
 .num {
   color: var(--muted);
@@ -1840,8 +1902,10 @@ kbd {
   font-weight: 500;
   white-space: nowrap;
 }
-.mv-item:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .mv-item:hover {
+    background: var(--surface-2);
+  }
 }
 .mv-item.start {
   color: var(--muted);
@@ -1996,8 +2060,10 @@ kbd {
   place-items: center;
   border-radius: 7px;
 }
-.stepper button:hover {
-  background: var(--surface);
+@media (hover: hover) {
+  .stepper button:hover {
+    background: var(--surface);
+  }
 }
 .stepper span {
   min-width: 26px;
@@ -2602,8 +2668,10 @@ kbd {
   width: 100%;
   height: 100%;
 }
-.piece-chip:hover:not(:disabled) {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .piece-chip:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
 }
 .piece-chip.on,
 .piece-chip:disabled {
