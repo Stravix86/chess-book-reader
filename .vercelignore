@@ -1,0 +1,12 @@
+# Test-only material: scanned books and piece sets whose licences don't allow sharing.
+dev-fixtures
+# Generated or local-only
+node_modules
+dist
+public/engine
+public/pdfjs
+*.tsbuildinfo
+.claude
+.DS_Store
+.env*.local
+.vercel
