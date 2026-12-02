@@ -87,12 +87,21 @@
 * {
   box-sizing: border-box;
 }
+/* In the Android app the page runs edge to edge, under the status and navigation bars;
+   Capacitor gives their heights as --safe-area-inset-* (0 in a browser). */
+:root {
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
 html,
 body,
 #root {
   height: 100%;
 }
 body {
+  box-sizing: border-box;
+  padding-top: var(--sat);
+  padding-bottom: var(--sab);
   margin: 0;
   font-family: var(--font-ui);
   font-size: 15px;
@@ -618,7 +627,7 @@ kbd {
 
 /* ------------------------------------------------------------------ reader layout */
 .reader {
-  height: 100dvh;
+  height: 100%;
   display: grid;
   grid-template-rows: var(--topbar-h) minmax(0, 1fr);
   grid-template-columns: 0 minmax(0, 1fr) 0;
@@ -2242,7 +2251,7 @@ kbd {
   /* the sheet's position (sheet-*) and the room left for the page (settled-*): the page
      makes room only once a rising sheet has arrived */
   .reader {
-    --sheet-full: calc(100dvh - var(--topbar-h));
+    --sheet-full: calc(100dvh - var(--topbar-h) - var(--sat) - var(--sab));
     --sheet-half: min(64dvh, calc(100vw + 150px));
     --sheet-h: 52px;
     --content-sheet-h: 52px;
@@ -2262,8 +2271,8 @@ kbd {
   .sidebar {
     position: fixed;
     left: 0;
-    top: 0;
-    bottom: 0;
+    top: var(--sat);
+    bottom: var(--sab);
     width: var(--left-w);
     z-index: 30;
     transform: translateX(-102%);
@@ -2295,7 +2304,7 @@ kbd {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--sab);
     /* always full height: it slides (a GPU transform), it is never resized */
     height: var(--sheet-full);
     transform: translate3d(0, calc(var(--sheet-full) - var(--sheet-h)), 0);
@@ -2306,7 +2315,6 @@ kbd {
     box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.12);
     z-index: 25;
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-    padding-bottom: env(safe-area-inset-bottom);
   }
   /* below the sheet's edge, so a spring's small bounce past "full" shows no gap */
   .sheet::after {
@@ -2315,7 +2323,8 @@ kbd {
     left: 0;
     right: 0;
     top: 100%;
-    height: 48px;
+    /* and over the navigation bar below it, in the app */
+    height: calc(48px + var(--sab));
     background: var(--surface);
   }
   /* the same spring the sheet settles with after a drag (dragPanels.tsx) */
@@ -2422,7 +2431,7 @@ kbd {
     position: fixed;
     left: 8px;
     right: 8px;
-    top: calc(var(--topbar-h) + 4px);
+    top: calc(var(--sat) + var(--topbar-h) + 4px);
     width: auto;
   }
   .hero {

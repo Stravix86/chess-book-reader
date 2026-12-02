@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Library } from './components/Library';
 import { Reader } from './components/Reader';
 import { useSettings } from './lib/settings';
+import { setSystemBars } from './lib/native';
 
 function parseHash(): string | null {
   const m = location.hash.match(/^#\/book\/(.+)$/);
@@ -22,6 +23,7 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     meta?.setAttribute('content', theme === 'dark' ? '#16181c' : theme === 'sepia' ? '#f3ead8' : '#f7f4ee');
+    setSystemBars(theme === 'dark');
   }, [theme]);
 
   const open = (id: string) => {
