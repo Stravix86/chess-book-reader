@@ -9,6 +9,7 @@ import type { Diagram } from '../types';
 import type { BoardApi } from '../lib/useBoard';
 import { engine, evalToBar, formatEval, type EngineState } from '../lib/engine';
 import { setSettings, useSettings } from '../lib/settings';
+import { busy } from '../lib/quiet';
 import { fenMoveNumber, fenSide, positionProblems, safeChess } from '../lib/chess';
 import {
   IconBack, IconCheck, IconCopy, IconEdit, IconExternal, IconFirst, IconFlip, IconLast, IconLocate, IconNext, IconSpark, IconUndo, IconWarn,
@@ -111,8 +112,12 @@ export function BoardPanel(props: Props) {
   };
   useEffect(() => setPromo(null), [fen]);
 
-  // the user's own arrows and circles belong to one position
-  useEffect(() => cg.current?.setShapes([]), [fen]);
+  // the user's own arrows and circles belong to one position; and the move is animated
+  // now, so background work waits a moment
+  useEffect(() => {
+    cg.current?.setShapes([]);
+    busy(300);
+  }, [fen]);
 
   // squares the scanner was unsure about
   const custom = useMemo(() => {
