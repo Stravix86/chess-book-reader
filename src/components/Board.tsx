@@ -51,16 +51,9 @@ export function Board({ config, theme, className, onApi }: Props) {
     const cg = Chessground(node, first.current);
     api.current = cg;
     onApiRef.current?.(cg);
-    // chessground measures the board once; follow size changes (panel resize, sheet drag)
-    let frame = 0;
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => cg.redrawAll());
-    });
-    ro.observe(node);
+    // chessground follows its own size (a ResizeObserver that only moves the pieces);
+    // rebuilding the board on each change would cost every frame of a panel drag
     return () => {
-      cancelAnimationFrame(frame);
-      ro.disconnect();
       cg.destroy();
       api.current = null;
       onApiRef.current?.(null);
