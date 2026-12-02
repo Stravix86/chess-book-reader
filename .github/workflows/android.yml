@@ -74,13 +74,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           chmod +x gradlew
-          if [[ "$HAS_KEY" == "true" ]]; then
-            ./gradlew --no-daemon assembleRelease
-            src=app/build/outputs/apk/release/app-release.apk
-          else
-            ./gradlew --no-daemon assembleDebug
-            src=app/build/outputs/apk/debug/app-debug.apk
-          fi
+          if [[ "$HAS_KEY" == "true" ]]; then task=assembleRelease; src=app/build/outputs/apk/release/app-release.apk
+          else task=assembleDebug; src=app/build/outputs/apk/debug/app-debug.apk; fi
+          # Maven Central sometimes turns shared runners away (429 Too Many Requests): try again
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon "$task" && break
+            [[ $attempt == 3 ]] && exit 1
+            echo "::warning::Gradle failed (attempt $attempt); retrying in $((attempt * 45)) s"
+            sleep $((attempt * 45))
+          done
           mkdir -p ../out
           cp "$src" "../out/ChessBookReader-${{ steps.version.outputs.name }}.apk"
 
