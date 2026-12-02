@@ -13,6 +13,13 @@
       rel="stylesheet"
     />
     <title>Chess Book Reader</title>
+      <!-- Android app: the launch screen stays until the app has drawn (src/lib/native.ts); never longer than 5 s -->
+    <script>
+      setTimeout(function () {
+        var p = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SplashScreen;
+        if (p) p.hide();
+      }, 5000);
+    </script>
   </head>
   <body>
     <div id="root"></div>

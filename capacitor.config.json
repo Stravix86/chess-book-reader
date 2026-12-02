@@ -6,6 +6,13 @@
     "allowMixedContent": false
   },
   "plugins": {
-    "SystemBars": { "insetsHandling": "css" }
+    "SystemBars": {
+      "insetsHandling": "css"
+    },
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "launchFadeOutDuration": 180,
+      "backgroundColor": "#2F5D50"
+    }
   }
 }

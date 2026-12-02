@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type MouseEvent as RMouseEvent } from 'react';
+import { tick } from '../lib/native';
 import { flushSync } from 'react-dom';
 import { IconBoard } from './Icons';
 import { busy } from '../lib/quiet';
@@ -162,6 +163,7 @@ export function useSheetDrag(sheet: SheetState, setSheet: (s: SheetState) => voi
     const { frames, duration } = springFrames(from, to, v0, target === 'half' ? 24 : 10);
     settleMs.current = duration;
     busy(duration + 150); // background work waits until the sheet has come to rest
+    tick();
     el.style.transform = `translate3d(0, ${to}px, 0)`;
     const anim = el.animate(frames, { duration, easing: 'linear' });
     const id = ++settleId.current;

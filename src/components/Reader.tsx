@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useBack } from '../lib/back';
 import type { BookMeta, Diagram, MoveLink } from '../types';
 import * as db from '../lib/db';
 import { BookSession, needsReview } from '../lib/session';
@@ -90,6 +91,13 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
   const [showSettings, setShowSettings] = useState(false);
   const [pageInput, setPageInput] = useState<string | null>(null);
   const initial = useRef({ index: book.progress?.index ?? 0, offset: book.progress?.offset ?? 0 });
+
+  // the Android back button: what was opened last closes first, then the book closes
+  useBack(true, onExit);
+  useBack(mobile && sheet !== 'closed', () => setSheet('closed'));
+  useBack(mobile && leftOpen, () => setLeftOpen(false));
+  useBack(showSettings, () => setShowSettings(false));
+  useBack(!!editing, () => setEditing(null));
 
   // ------------------------------------------------------------- progress
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
