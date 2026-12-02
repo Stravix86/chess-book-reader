@@ -22,6 +22,10 @@ export interface EngineState {
 
 type Listener = (s: EngineState) => void;
 
+/** A new search's first lines wait until the board has animated the move. */
+const FIRST_SHOW_MS = 260;
+const SHOW_EVERY_MS = 150;
+
 const ENGINE_URL = `${import.meta.env.BASE_URL}engine/stockfish-19-lite-single.js`;
 
 /**
@@ -35,7 +39,13 @@ export class Engine {
   private searching = false;
   private next: { fen: string } | null = null;
   private listeners = new Set<Listener>();
-  private lines = new Map<number, EngineLine>();
+  private lines = new Map<number, Omit<EngineLine, 'san'>>();
+  private sans = new Map<string, EngineLine['san']>();
+  /** a search's lines are shown at most this often, and not while a new position's move is being animated */
+  private flushAt = 0;
+  private flushTimer = 0;
+  private searchStart = 0;
+  private pending: { depth: number; nps: number } | null = null;
   multiPv = 3;
   maxDepth = 22;
   state: EngineState = { status: 'off', fen: null, depth: 0, nps: 0, lines: [] };
@@ -49,6 +59,11 @@ export class Engine {
   }
 
   private emit(patch: Partial<EngineState>) {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = 0;
+    }
+    this.pending = null;
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((l) => l(this.state));
   }
@@ -107,7 +122,9 @@ export class Engine {
     this.next = null;
     if (!job || !this.worker) return;
     this.lines.clear();
+    this.sans.clear();
     this.searching = true;
+    this.searchStart = performance.now();
     this.emit({ status: 'thinking', fen: job.fen, depth: 0, lines: [], nps: 0 });
     const w = this.worker;
     w.postMessage(`setoption name MultiPV value ${this.multiPv}`);
@@ -130,7 +147,7 @@ export class Engine {
     if (line.startsWith('bestmove')) {
       this.searching = false;
       if (this.next) this.startNext();
-      else if (this.state.status === 'thinking') this.emit({ status: 'done' });
+      else if (this.state.status === 'thinking') this.emit({ ...this.collect(), status: 'done' });
       return;
     }
     if (!line.startsWith('info') || !line.includes(' pv ') || this.next) return;
@@ -156,11 +173,37 @@ export class Engine {
       else if (kind === 'mate') mate = val * sign;
     }
     if (tok.includes('lowerbound') || tok.includes('upperbound')) return;
-    this.lines.set(multipv, { multipv, depth, cp, mate, pv, san: uciToSanLine(fen, pv, 16) });
-    const lines = [...this.lines.values()]
-      .filter((l) => l.multipv <= this.multiPv)
-      .sort((a, b) => a.multipv - b.multipv);
-    this.emit({ lines, depth: Math.max(this.state.depth, depth), nps: Number(get('nps') ?? this.state.nps) });
+    this.lines.set(multipv, { multipv, depth, cp, mate, pv });
+    this.pending = { depth: Math.max(this.pending?.depth ?? this.state.depth, depth), nps: Number(get('nps') ?? this.state.nps) };
+    // Stockfish reports dozens of lines a second (most in the first instant of a search,
+    // just while the board animates the move): show them a few times a second instead
+    if (!this.flushTimer) {
+      const now = performance.now();
+      const at = Math.max(now, this.flushAt, this.searchStart + FIRST_SHOW_MS);
+      this.flushTimer = window.setTimeout(() => {
+        this.flushTimer = 0;
+        this.flushAt = performance.now() + SHOW_EVERY_MS;
+        if (this.pending) this.emit(this.collect());
+      }, at - now);
+    }
+  }
+
+  /** The lines so far, with their moves in SAN (worked out once per line shown). */
+  private collect(): Partial<EngineState> {
+    const fen = this.state.fen;
+    const lines: EngineLine[] = [];
+    if (fen)
+      for (const l of [...this.lines.values()].filter((l) => l.multipv <= this.multiPv).sort((a, b) => a.multipv - b.multipv)) {
+        const key = l.pv.join(' ');
+        let san = this.sans.get(key);
+        if (!san) {
+          san = uciToSanLine(fen, l.pv, 16);
+          this.sans.set(key, san);
+        }
+        lines.push({ ...l, san });
+      }
+    const p = this.pending;
+    return p ? { lines, depth: Math.max(this.state.depth, p.depth), nps: p.nps } : { lines };
   }
 }
 

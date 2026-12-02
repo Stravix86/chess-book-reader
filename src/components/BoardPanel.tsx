@@ -147,12 +147,21 @@ export function BoardPanel(props: Props) {
       selectable: { enabled: true },
       drawable: {
         enabled: true,
-        autoShapes,
         brushes: ENGINE_BRUSHES,
       },
     }),
-    [fen, board.state.orientation, turn, game, lm, settings.coordinates, custom, playable, dests, onMove, autoShapes],
+    [fen, board.state.orientation, turn, game, lm, settings.coordinates, custom, playable, dests, onMove],
   );
+
+  // Engine arrows go to the board on their own: re-applying the whole config (with the
+  // position) for each engine update would restart, and cut short, the move animation.
+  const shapes = useRef(autoShapes);
+  shapes.current = autoShapes;
+  useEffect(() => cg.current?.setAutoShapes(autoShapes), [autoShapes]);
+  const onApi = useCallback((a: Api | null) => {
+    cg.current = a;
+    a?.setAutoShapes(shapes.current);
+  }, []);
 
   const copyFen = async () => {
     try {
@@ -256,7 +265,7 @@ export function BoardPanel(props: Props) {
           </div>
         )}
         <div className="bp-board">
-          <Board config={config} theme={settings.boardTheme} onApi={(a) => (cg.current = a)} />
+          <Board config={config} theme={settings.boardTheme} onApi={onApi} />
           {promo && (
             <PromotionPicker
               square={promo.to}
