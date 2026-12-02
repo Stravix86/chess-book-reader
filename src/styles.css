@@ -1512,10 +1512,61 @@ kbd {
   background-size: 100% 100%;
   border-radius: 6px;
 }
+/* coordinates inside the board, as on lichess: rank numbers in the top corner of the
+   right-hand squares, file letters in the bottom corner of the bottom squares, each in
+   the colour of the other kind of square. chessground writes ranks 1–8 and files a–h in
+   that order (.black only reverses the flex direction), so nth-child picks the square. */
+.cg-board-wrap .cg-host {
+  container-type: inline-size;
+}
 .cg-board-wrap .cg-wrap coords {
   font-family: var(--font-ui);
-  font-size: clamp(9px, 1.15vw, 11px);
-  font-weight: 600;
+  font-size: clamp(9px, 2.15cqw, 14px);
+  font-weight: 700;
+  line-height: 1;
+  opacity: 1;
+  text-transform: none;
+  user-select: none;
+  -webkit-user-select: none;
+  /* above the pieces (chessground stacks pieces from z-index 3) */
+  z-index: 12;
+}
+.cg-board-wrap .cg-wrap coords coord {
+  /* equal eighths, whatever the glyph's width */
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  color: var(--cg-dark);
+}
+.cg-board-wrap .cg-wrap coords.ranks {
+  top: 0;
+  right: 0;
+  left: auto;
+  width: auto;
+  height: 100%;
+  text-align: right;
+}
+.cg-board-wrap .cg-wrap coords.ranks coord {
+  transform: none;
+  padding: 0.28em 0.32em 0 0;
+}
+.cg-board-wrap .cg-wrap coords.files {
+  left: 0;
+  bottom: 0;
+  top: auto;
+  width: 100%;
+  height: auto;
+  text-align: left;
+}
+.cg-board-wrap .cg-wrap coords.files coord {
+  padding: 0 0 0.26em 0.32em;
+}
+/* on dark squares: h2 h4 … (a1 a3 … when flipped), a1 c1 … (b8 d8 … when flipped) */
+.cg-board-wrap .cg-wrap coords.ranks:not(.black) coord:nth-child(even),
+.cg-board-wrap .cg-wrap coords.ranks.black coord:nth-child(odd),
+.cg-board-wrap .cg-wrap coords.files:not(.black) coord:nth-child(odd),
+.cg-board-wrap .cg-wrap coords.files.black coord:nth-child(even) {
+  color: var(--cg-light);
 }
 .cg-board-wrap cg-board square.doubt {
   box-shadow: inset 0 0 0 3px rgba(232, 150, 20, 0.95);

@@ -65,7 +65,7 @@ export function Board({ config, theme, className, onApi }: Props) {
   }, [config]);
 
   return (
-    <div className={`cg-board-wrap ${className ?? ''}`} style={{ ['--cg-board-image' as string]: themeImage(theme) } as CSSProperties}>
+    <div className={`cg-board-wrap ${className ?? ''}`} style={{ ['--cg-board-image' as string]: themeImage(theme), ['--cg-light' as string]: BOARD_THEMES[theme].light, ['--cg-dark' as string]: BOARD_THEMES[theme].dark } as CSSProperties}>
       <div ref={el} className="cg-host" />
     </div>
   );
