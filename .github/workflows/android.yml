@@ -1,0 +1,104 @@
+# Builds the Android app (the web app inside a Capacitor shell) on GitHub's machines.
+#
+# - Push a version tag (git tag v1.2.0 && git push origin v1.2.0): builds a signed APK and
+#   publishes it as a GitHub Release, where people download it.
+# - Run it by hand (Actions → Android app → Run workflow): builds an APK and keeps it as
+#   a downloadable artifact of the run, for testing.
+#
+# Signing uses these repository secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE_BASE64   the PKCS#12 keystore, base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD its password (also the key's)
+#   ANDROID_KEY_ALIAS         the key's alias
+# Without them the APK is debug-signed: fine for trying out, not for releases (Android
+# only installs an update signed with the same key as the installed app).
+name: Android app
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the web app
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then name="${GITHUB_REF_NAME#v}"; else name="$(node -p "require('./package.json').version")-dev.${GITHUB_RUN_NUMBER}"; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          if [[ "$HAS_KEY" == "true" ]]; then
+            ./gradlew --no-daemon assembleRelease
+            src=app/build/outputs/apk/release/app-release.apk
+          else
+            ./gradlew --no-daemon assembleDebug
+            src=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          mkdir -p ../out
+          cp "$src" "../out/ChessBookReader-${{ steps.version.outputs.name }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessBookReader-${{ steps.version.outputs.name }}
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$HAS_KEY" != "true" ]]; then
+            echo "::error::Releases need the signing secrets (see the top of this file)."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" out/*.apk \
+            --title "Chess Book Reader ${{ steps.version.outputs.name }}" \
+            --notes "Android app. Download the .apk below on your phone and open it to install (Android asks you to allow installing apps from your browser or files app the first time)."

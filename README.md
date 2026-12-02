@@ -5,6 +5,10 @@ printed diagrams, turns them into live positions, makes every move in the text
 clickable, and runs Stockfish when you want analysis. Everything happens in the
 browser: books are stored on your device (IndexedDB) and never uploaded.
 
+Use it at https://chess-book-reader.vercel.app, or install the **Android app**: download
+the `.apk` from the [latest release](https://github.com/Stravix86/chess-book-reader/releases/latest)
+on your phone and open it (Android asks once to allow installing apps from your browser).
+
 ## Running it
 
 ```bash
@@ -189,6 +193,24 @@ npx vercel build --prod && npx vercel deploy --prebuilt --prod
 
 `vercel.json` holds the build settings and `.vercelignore` keeps test material out of any
 source upload. Live at https://chess-book-reader.vercel.app.
+
+## Android app
+
+`android/` is a [Capacitor](https://capacitorjs.com) project: the same web app, built into
+the APK, so it works offline. The app runs edge to edge; Capacitor passes the status and
+navigation bar heights to the page as `--safe-area-inset-*` (used in `styles.css`).
+
+GitHub Actions builds it (`.github/workflows/android.yml`) — no Android tools needed
+locally. To publish a release:
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+The workflow builds a signed APK and attaches it to a GitHub Release. Signing uses the
+repository secrets named at the top of the workflow; keep a copy of the keystore safe,
+since Android only installs updates signed with the same key. Running the workflow by
+hand instead gives a test APK as a download on the run's page.
 
 ## Credits and licences
 
