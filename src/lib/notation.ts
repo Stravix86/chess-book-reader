@@ -68,7 +68,7 @@ const PROMO: Record<string, string> = {
  * Normalize a run of text for the move finder. Returns the text and, for each of its
  * characters, the index of the character in `raw` it came from.
  */
-export function normalizeText(raw: string): { s: string; at: number[] } {
+export function normalizeText(raw: string, ocr = looksOcr(raw)): { s: string; at: number[] } {
   let s = '';
   const at: number[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -78,14 +78,112 @@ export function normalizeText(raw: string): { s: string; at: number[] } {
     at.push(i);
   }
   at.push(raw.length);
-  return { s, at };
+  return ocr ? repairOcr(s, at) : { s, at };
+}
+
+// ------------------------------------------------------------------ scanned books
+//
+// Scanned books carry a text layer made by character recognition (OCR), which reads the
+// figurines as whatever letters they resemble: a knight as "tll", "lll", "lLi" or "liJ", a
+// bishop as "i", a rook as "El" or "l'!", a queen as "W" or "\W", a king as "@" or "'it>",
+// and sometimes as "�" (unreadable). Squares and numbers suffer too ("cS" for c5, "h7t"
+// for h7+, "1 6 . ." for 16...). These repairs run only on text that shows such readings.
+
+/** Readings of figurines that only OCR produces, glued to a square. */
+const OCR_SIGN = /(?:tll|lll|tlJ|llJ|liJ|lLi|ll'i|tt:l|lt:l|'it>|\\W|'W|l'!|l"l|El|\uFFFD)x?[a-h]?[a-h][1-8]/g;
+
+/** Does this text come from OCR of a book with figurines? */
+export function looksOcr(raw: string) {
+  const m = raw.match(OCR_SIGN);
+  return !!m && m.length >= 2;
+}
+
+/** Unknown piece: an unreadable figurine; which piece it is, the position decides. */
+export const UNKNOWN_PIECE = '¿';
+
+/** The figurine an OCR misreading stands for, or null when it isn't one. */
+function ocrPiece(j: string): string | null {
+  if (j.includes('\uFFFD')) return j.length === 1 ? UNKNOWN_PIECE : null;
+  if (/[WVM¥Y]/.test(j)) return '♕';
+  if (/[>@©<]/.test(j) || /^['\\]i?t/.test(j) || /;t/.test(j)) return '♔';
+  if (/[E!"=§]|:g|^l3$/.test(j)) return '♖';
+  if (/^(?:i|i\.|\.?\.i|J\.)$/.test(j)) return '♗';
+  if (/^[tlLCiIJDbZG:'&]{2,4}$/.test(j)) return '♘';
+  if (j === 't' || j === 'l' || j === 'm' || j === 'A') return UNKNOWN_PIECE;
+  return null;
+}
+
+/** A knight misreading that is no English word, so safe to join to a square after a space. */
+const SPACED_KNIGHT = /^(?=.*(?:J|:|'|ll|lL|Ll|lZ|&))[tlLCiIJDbZG:'&]{2,4}$/;
+
+/** Replace matches of `re` in `s`, keeping each character's source index in `at`. */
+function subAt(s: string, at: number[], re: RegExp, fn: (m: RegExpExecArray) => string | null) {
+  let out = '';
+  const outAt: number[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  re.lastIndex = 0;
+  while ((m = re.exec(s))) {
+    const i = m.index;
+    const r = fn(m);
+    if (r === null) {
+      if (!m[0].length) re.lastIndex++;
+      continue;
+    }
+    out += s.slice(last, i);
+    outAt.push(...at.slice(last, i));
+    out += r;
+    for (let k = 0; k < r.length; k++) outAt.push(at[i + Math.min(k, Math.max(0, m[0].length - 1))]);
+    last = i + m[0].length;
+    if (!m[0].length) re.lastIndex++;
+  }
+  out += s.slice(last);
+  outAt.push(...at.slice(last));
+  return { s: out, at: outAt };
+}
+
+const RANK_FIX: Record<string, string> = { S: '5', s: '5', l: '1', I: '1' };
+
+function repairOcr(s0: string, at0: number[]) {
+  let r = { s: s0, at: at0 };
+  const BEFORE = String.raw`(?<=^|[\s(.,;:\d])`;
+  const SQUARE = String.raw`[a-h1-8]?x?[a-h][1-8lIsS]`;
+  // a rook read as "g" before its square ("10,gel" is 10.Re1)
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`g(?=[a-h] ?[1-8lIsS](?:[\s!?+t),;.:]|$))`, 'g'), () => '♖');
+  // a queen read as "'1Mf", "\Wi'", "Vff", "W/" (it may swallow an f that isn't a file)
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(?:['"\\]{0,2}1?['"\\]?[MWV¥Y][*i'/\\!r]{0,2}f{0,2})(x?)(?=` + SQUARE + ')', 'g'), (m) => '♕' + m[1]);
+  // figurine misreadings glued to a move ("tllf6", "lllxf7", "Elaf8", "i.c4", "l3xh7", "\uFFFDxd5")
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(l3|r;ti|<;t|['"\\]?i?!?\.>|(?<!\d ?)\.?\.i|i\.|[^\s\da-h.,;()]{1,5}?)(x?)(?=` + SQUARE + ')', 'g'), (m) => {
+    const p = ocrPiece(m[1]);
+    return p ? p + m[2] : null;
+  });
+  // ... or set apart from it ("lll fd7", "ttJ xg3")
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`([^\s\da-h.,;()]{2,4}) (?=` + SQUARE + String.raw`(?:[\s!?+t),;.:]|$))`, 'g'), (m) => {
+    const p = ocrPiece(m[1]);
+    return p && (p !== '♘' || SPACED_KNIGHT.test(m[1])) ? p : null;
+  });
+  // squares after a piece or capture: "xfS" is xf5, "Whl" and "gd l" are on the first rank
+  r = subAt(r.s, r.at, /(?<=[♔♕♖♗♘¿x][a-h1-8]?)([a-h]) ?([SslI])(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + RANK_FIX[m[2]]);
+  // a pawn move right after its number ("15.aS")
+  r = subAt(r.s, r.at, /(?<=\d ?\.(?:\.\.)? ?)([a-h])([SslI])(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + RANK_FIX[m[2]]);
+  // "t" after a square is a check sign
+  r = subAt(r.s, r.at, /(?<=[a-h][1-8])t(?=[\s!?),;.:]|$)/g, () => '+');
+  // move numbers broken up ("1 6 . .", "l 1 .", "10,", "4S.", "SO."): "." for White, "..." for Black
+  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2}) ?((?:[.,] ?){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
+    const digits = m[1].replace(/ /g, '').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/[Oo]/g, '0');
+    if (!/^\d{1,3}$/.test(digits) || digits.startsWith('0')) return null;
+    const dots = (m[2].match(/[.,]/g) ?? []).length;
+    const out = digits + (dots >= 2 ? '...' : '.');
+    return out === m[0] ? null : out;
+  });
+  return r;
 }
 
 /**
  * A piece: an English or foreign letter, or any symbol a figurine font may have left in
  * the text (Cyrillic, accented capitals, private-use glyphs, chess and dingbat symbols).
  */
-const PIECE = String.raw`(?:Кр|[A-Z]|[À-ÞĀ-ɏА-Я☀-➿-])`;
+const PIECE = String.raw`(?:Кр|¿|[A-Z]|[À-ÞĀ-ɏА-Я☀-➿-])`;
 const SQ = '[a-h][1-8]';
 const PROMO_RE = String.raw`(?:=?[QRBNDTSCLAFФЛКС♕♖♗♘])`;
 const SAN = String.raw`(?:${PIECE}[a-h]?[1-8]?[x:]?${SQ}|[a-h][x:]${SQ}${PROMO_RE}?|${SQ}${PROMO_RE}?|[O0]-[O0](?:-[O0])?|[x:]${SQ})`;
@@ -305,6 +403,16 @@ export class Linker {
         if (r) legal.push({ piece, r });
       }
     if (!legal.length) return null;
+    // an unreadable figurine: the piece that can make the move, or the one under which the
+    // moves that follow make sense (never learned: it stands for different pieces)
+    if (p.slot === UNKNOWN_PIECE) {
+      if (legal.length === 1) return legal[0].r;
+      if (!ahead || this.depth > 0) return null;
+      const scored = legal
+        .map((c) => ({ c, n: this.fork(c.r.fen).text(ahead, -1, true).filter((h) => h.linkId !== undefined).length }))
+        .sort((a, b) => b.n - a.n);
+      return scored[0].n > 0 && scored[0].n > scored[1].n ? scored[0].c.r : null;
+    }
     // a bare capture ("13.xe5": the figurine was lost from the text): when only one piece can
     if (p.slot === '?') return legal.length === 1 ? legal[0].r : null;
     const w = this.weights(p.slot);
@@ -334,6 +442,8 @@ export class Linker {
   }
 
   private depth = 0;
+  /** The book's text comes from OCR of a scan (see repairOcr) */
+  private ocr = false;
 
   /** Does this book write its pieces in Spanish, French or Italian letters? */
   private romance() {
@@ -391,7 +501,9 @@ export class Linker {
    * books print their main line in bold and variations in the normal weight.
    */
   text(raw: string, unit: number, continued = false, bold?: ArrayLike<number | boolean>): TextHit[] {
-    const { s, at } = normalizeText(raw);
+    // a scanned book's OCR text: once seen, the rest of the book is read the same way
+    if (!this.ocr && this.depth === 0 && looksOcr(raw)) this.ocr = true;
+    const { s, at } = normalizeText(raw, this.ocr);
     const rawAt = (i: number) => at[Math.min(i, at.length - 1)];
     /** Is the move between these positions of `s` in bold? (undefined when weights are unknown) */
     const boldAt = (from: number, to: number): boolean | undefined => {
@@ -620,7 +732,7 @@ export class Linker {
 
 /** A move as written, readable whatever the book's chess font ("15.¤xb5" → "15.♘xb5"). */
 export function writtenLabel(written: string) {
-  return normalizeText(written).s.replace(/\s+/g, ' ').trim();
+  return normalizeText(written, true).s.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -629,7 +741,7 @@ export function writtenLabel(written: string) {
  * couldn't be followed to, played from wherever the board is.
  */
 export function readWritten(written: string) {
-  const { s } = normalizeText(written);
+  const { s } = normalizeText(written, true);
   const m = new RegExp(TOKEN_RE).exec(s);
   if (!m || !m[6]) return null;
   const num = m[4] ? Number(m[4]) : 0;
