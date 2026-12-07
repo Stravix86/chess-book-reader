@@ -59,7 +59,10 @@ function allowed(slot: string, romance: boolean): Piece[] {
 }
 
 /** Promotion pieces written in other languages. */
-const PROMO: Record<string, string> = { D: 'Q', T: 'R', S: 'N', C: 'N', L: 'B', A: 'B', F: 'B', Ф: 'Q', Л: 'R', К: 'N', С: 'B' };
+const PROMO: Record<string, string> = {
+  D: 'Q', T: 'R', S: 'N', C: 'N', L: 'B', A: 'B', F: 'B', Ф: 'Q', Л: 'R', К: 'N', С: 'B',
+  '♕': 'Q', '♖': 'R', '♗': 'B', '♘': 'N',
+};
 
 /**
  * Normalize a run of text for the move finder. Returns the text and, for each of its
@@ -84,7 +87,7 @@ export function normalizeText(raw: string): { s: string; at: number[] } {
  */
 const PIECE = String.raw`(?:Кр|[A-Z]|[À-ÞĀ-ɏА-Я☀-➿-])`;
 const SQ = '[a-h][1-8]';
-const PROMO_RE = String.raw`(?:=?[QRBNDTSCLAFФЛКС])`;
+const PROMO_RE = String.raw`(?:=?[QRBNDTSCLAFФЛКС♕♖♗♘])`;
 const SAN = String.raw`(?:${PIECE}[a-h]?[1-8]?[x:]?${SQ}|[a-h][x:]${SQ}${PROMO_RE}?|${SQ}${PROMO_RE}?|[O0]-[O0](?:-[O0])?|[x:]${SQ})`;
 const LAN = String.raw`(?:${PIECE}?${SQ}[-x:]${SQ}${PROMO_RE}?)`;
 const TOKEN_RE = new RegExp(
@@ -116,7 +119,7 @@ function parseMove(t: string): Parsed {
     rest = t.slice(1);
   } else if (/^[x:]/.test(t)) slot = '?';
   // promotion written with another language's letter
-  rest = rest.replace(/=?([QRBNDTSCLAFФЛКС])$/, (_, p: string) => '=' + (PROMO[p] ?? p)).replace(':', 'x');
+  rest = rest.replace(/=?([QRBNDTSCLAFФЛКС♕♖♗♘])$/, (_, p: string) => '=' + (PROMO[p] ?? p)).replace(':', 'x');
   const lan = rest.match(/^([a-h][1-8])[-x]([a-h][1-8])(?:=([QRBN]))?$/);
   if (!lan && slot === '') rest = rest.replace(/^([a-h][1-8])([QRBN])$/, '$1=$2');
   return { slot, rest, lan };
@@ -133,7 +136,12 @@ interface Snapshot {
   keys: Map<string, string>;
   lastFen: string | null;
   lastLink: number;
+  mainKeys: Map<string, string>;
+  mainLastFen: string | null;
 }
+
+/** How many earlier positions to remember per "move N, side S" (to return to after a variation). */
+const HISTORY = 6;
 
 function keyOf(fen: string) {
   return `${fenMoveNumber(fen)} ${fenSide(fen)}`;
@@ -163,12 +171,40 @@ export class Linker {
   /** Image diagrams whose position exactly matches the one reached by the book's moves */
   confirmed = new Set<string>();
   private keys = new Map<string, string>();
+  /** Positions reached by the book's main line (moves printed in bold), by "move N, side S" */
+  private mainKeys = new Map<string, string>();
+  private mainLastFen: string | null = null;
+  /** Earlier positions for each "move N, side S", oldest first */
+  private hist = new Map<string, string[]>();
   private stack: Snapshot[] = [];
   private lastFen: string | null = null;
   private lastLink = -1;
   private fenToLink = new Map<string, number>();
   private fenAnchor = new Map<string, string>();
   private pending: { id: string; fen: string; guessed: boolean } | null = null;
+  /**
+   * Diagrams on this page and the one before, for moves that fit nowhere else: a diagram set
+   * beside its text is read after the moves that start from it.
+   */
+  private nearby: { id: string; fen: string; guessed: boolean; unit: number }[] = [];
+  /** Diagrams already read (most recent last) and those a move was found from out of order */
+  private passed: string[] = [];
+  private used = new Set<string>();
+  /** Diagrams some move has been found from */
+  private anchored = new Set<string>();
+  /**
+   * Counts diagrams that start somewhere new (not the position the text reached): positions
+   * remembered before the latest such diagram belong to another game or puzzle, and are only
+   * tried for a move once nothing nearer fits.
+   */
+  private epoch = 0;
+  private fenEpoch = new Map<string, number>();
+  /** The linker a scratch copy was made from (see fork) */
+  private base: Linker | null = null;
+
+  private epochOf(fen: string): number | undefined {
+    return this.fenEpoch.get(fen) ?? this.base?.epochOf(fen);
+  }
   private seenSinceMove = 0;
   /** What each piece letter or symbol has turned out to mean in this book. */
   private votes = new Map<string, Map<Piece, number>>();
@@ -176,13 +212,28 @@ export class Linker {
   /** Forget the running game context (e.g. at a chapter boundary). */
   reset() {
     this.keys.clear();
+    this.mainKeys.clear();
+    this.mainLastFen = null;
+    this.hist.clear();
     this.stack = [];
     this.lastFen = null;
     this.lastLink = -1;
     this.pending = null;
+    this.nearby = [];
+  }
+
+  /** The diagrams on a page about to be read (see `nearby`). */
+  pageDiagrams(unit: number, ds: Pick<Diagram, 'id' | 'fen' | 'sideGuessed'>[]) {
+    this.nearby = [
+      ...this.nearby.filter((d) => d.unit >= unit - 1 && d.unit < unit),
+      ...ds.map((d) => ({ id: d.id, fen: d.fen, guessed: d.sideGuessed, unit })),
+    ];
   }
 
   diagram(d: Pick<Diagram, 'id' | 'fen' | 'sideGuessed'> & Partial<Pick<Diagram, 'source' | 'edited'>>) {
+    this.passed = [...this.passed.filter((x) => x !== d.id), d.id].slice(-12);
+    // its moves were already found (it sits beside them): reading on is not starting from it
+    if (this.used.has(d.id)) return;
     let fen = d.fen;
     // A diagram that shows the position just reached in the text continues that line.
     if (this.lastFen && placementOf(this.lastFen) === placementOf(fen)) {
@@ -203,7 +254,7 @@ export class Linker {
       fen = this.lastFen;
       this.diagramFens.set(d.id, fen);
       this.corrected.add(d.id);
-    }
+    } else this.epoch++; // a new game or puzzle
     this.fenAnchor.set(fen, this.fenAnchor.get(fen) ?? d.id);
     this.pending = { id: d.id, fen, guessed: d.sideGuessed };
     this.seenSinceMove = 0;
@@ -310,21 +361,62 @@ export class Linker {
     f.votes = new Map([...this.votes].map(([k, v]) => [k, new Map(v)]));
     f.keys = new Map(this.keys);
     f.keys.set(keyOf(fen), fen);
+    f.hist = new Map([...this.hist].map(([k, v]) => [k, [...v]]));
+    f.base = this;
+    f.epoch = this.epoch;
+    f.fenEpoch.set(fen, f.epoch);
     f.lastFen = fen;
     return f;
   }
 
-  /** Process a run of text. `unit` is the page or chapter it belongs to. */
-  text(raw: string, unit: number, continued = false): TextHit[] {
+  /** Remember a position as the latest one for its "move N, side S". */
+  private remember(fen: string, main: boolean) {
+    const k = keyOf(fen);
+    this.fenEpoch.set(fen, this.epoch);
+    this.keys.set(k, fen);
+    if (main) this.mainKeys.set(k, fen);
+    const h = this.hist.get(k) ?? [];
+    const i = h.indexOf(fen);
+    if (i >= 0) h.splice(i, 1);
+    h.push(fen);
+    if (h.length > HISTORY) h.shift();
+    this.hist.set(k, h);
+  }
+
+  /**
+   * Process a run of text. `unit` is the page or chapter it belongs to. `bold`, when the
+   * book's font weights are known, says which characters of `raw` are printed in bold:
+   * books print their main line in bold and variations in the normal weight.
+   */
+  text(raw: string, unit: number, continued = false, bold?: ArrayLike<number | boolean>): TextHit[] {
     const { s, at } = normalizeText(raw);
     const rawAt = (i: number) => at[Math.min(i, at.length - 1)];
+    /** Is the move between these positions of `s` in bold? (undefined when weights are unknown) */
+    const boldAt = (from: number, to: number): boolean | undefined => {
+      if (!bold) return undefined;
+      let n = 0;
+      let b = 0;
+      for (let i = rawAt(from); i < rawAt(to); i++)
+        if (/[A-Za-z0-9]/.test(raw[i])) {
+          n++;
+          if (bold[i]) b++;
+        }
+      return n > 0 && b * 2 > n;
+    };
     const hits: TextHit[] = [];
     let lastEnd = continued ? 0 : -1;
     const re = new RegExp(TOKEN_RE); // its own position: reading ahead runs this re-entrantly
     let m: RegExpExecArray | null;
     while ((m = re.exec(s))) {
       if (m[1]) {
-        if (this.stack.length < 24) this.stack.push({ keys: new Map(this.keys), lastFen: this.lastFen, lastLink: this.lastLink });
+        if (this.stack.length < 24)
+          this.stack.push({
+            keys: new Map(this.keys),
+            lastFen: this.lastFen,
+            lastLink: this.lastLink,
+            mainKeys: new Map(this.mainKeys),
+            mainLastFen: this.mainLastFen,
+          });
         lastEnd = m.index + 1;
         continue;
       }
@@ -334,6 +426,8 @@ export class Linker {
           this.keys = snap.keys;
           this.lastFen = snap.lastFen;
           this.lastLink = snap.lastLink;
+          this.mainKeys = snap.mainKeys;
+          this.mainLastFen = snap.mainLastFen;
         }
         lastEnd = m.index + 1;
         continue;
@@ -367,59 +461,129 @@ export class Linker {
       const push = (f: string | null | undefined) => {
         if (f && !cands.includes(f)) cands.push(f);
       };
-      const pend = this.pending;
+      let pend = this.pending;
       const diagramCands = (): string[] => {
-        if (!pend) return [];
-        const sides: ('w' | 'b')[] = side ? [side] : pend.guessed ? [fenSide(pend.fen), fenSide(pend.fen) === 'w' ? 'b' : 'w'] : [fenSide(pend.fen)];
+        const d = pend;
+        if (!d) return [];
+        const sides: ('w' | 'b')[] = side ? [side] : d.guessed ? [fenSide(d.fen), fenSide(d.fen) === 'w' ? 'b' : 'w'] : [fenSide(d.fen)];
         return sides
-          .filter((sd) => pend.guessed || sd === fenSide(pend.fen))
-          .map((sd) => withSideAndNumber(pend.fen, sd, num || fenMoveNumber(pend.fen)));
+          .filter((sd) => d.guessed || sd === fenSide(d.fen))
+          .map((sd) => withSideAndNumber(d.fen, sd, num || fenMoveNumber(d.fen)));
+      };
+      const main = boldAt(m.index, m.index + m[0].length);
+      // a check or mate sign the move must live up to ("+" before "–" or "=" is an evaluation, +– or +=)
+      const sign = m[0].endsWith('#') ? '#' : m[0].endsWith('+') && !/^[-=/]/.test(s.slice(m.index + m[0].length)) ? '+' : '';
+      // A move in bold continues the main line, wherever the variations before it went.
+      // positions from before the latest new diagram: tried last, and only if the moves after agree
+      const late: string[] = [];
+      const known = (f: string | null | undefined) => {
+        if (!f) return;
+        if (this.epochOf(f) === this.epoch) push(f);
+        else if (!late.includes(f)) late.push(f);
       };
       if (num) {
+        const k = `${num} ${side}`;
         if (pend) diagramCands().forEach(push);
-        push(this.keys.get(`${num} ${side}`));
-        if (this.lastFen && fenSide(this.lastFen) === side && fenMoveNumber(this.lastFen) === num) push(this.lastFen);
+        if (main) known(this.mainKeys.get(k));
+        known(this.keys.get(k));
+        if (this.lastFen && fenSide(this.lastFen) === side && fenMoveNumber(this.lastFen) === num) known(this.lastFen);
         if (num === 1 && side === 'w') push(START_FEN);
+        // back to an earlier line at this move (after a variation that went elsewhere)
+        [...(this.hist.get(k) ?? [])].reverse().forEach(known);
       } else {
+        if (main) {
+          // straight on from a bold move; else (after a diagram or a variation) the main line
+          if (continuation && this.lastFen && this.links[this.lastLink]?.main) push(this.lastFen);
+          if (pend && !continuation) diagramCands().forEach(push);
+          if (continuation || (!isPawn && !odd)) push(this.mainLastFen);
+        }
         if (continuation && this.lastFen) push(this.lastFen);
         if (pend) diagramCands().forEach(push);
         if (!isPawn && !odd && this.lastFen) push(this.lastFen);
       }
 
-      let done = false;
-      for (const before of cands) {
-        const end = m.index + m[0].length;
-        const r = this.resolve(before, parsed, true, s.slice(end, end + 240));
-        if (!r) continue;
-        const id = this.links.length;
-        const fromDiagram = pend && placementOf(before) === placementOf(pend.fen) && !this.fenToLink.has(before);
-        if (fromDiagram && before !== pend!.fen) {
-          // learned the diagram's side to move / move number from the text
-          if (!this.diagramFens.has(pend!.id)) this.diagramFens.set(pend!.id, before);
-          this.fenAnchor.set(before, pend!.id);
+      const mt = m;
+      const tryFrom = (cands: string[]) => {
+        for (const before of cands) {
+          const end = mt.index + mt[0].length;
+          const r = this.resolve(before, parsed, true, s.slice(end, end + 240));
+          if (!r) continue;
+          if (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#'))) continue;
+          const id = this.links.length;
+          const fromDiagram = pend && placementOf(before) === placementOf(pend.fen) && !this.fenToLink.has(before);
+          if (fromDiagram && before !== pend!.fen) {
+            // learned the diagram's side to move / move number from the text
+            if (!this.diagramFens.has(pend!.id)) this.diagramFens.set(pend!.id, before);
+            this.fenAnchor.set(before, pend!.id);
+          }
+          const prev = this.fenToLink.get(before) ?? -1;
+          const anchor = prev >= 0 ? this.links[prev].anchor : this.fenAnchor.get(before) ?? (fromDiagram ? pend!.id : undefined);
+          this.links.push({
+            id,
+            unit,
+            text: raw.slice(rawAt(mt.index), rawAt(mt.index + mt[0].length)),
+            san: r.m.san,
+            uci: r.m.from + r.m.to + (r.m.promotion ?? ''),
+            fenBefore: before,
+            fenAfter: r.fen,
+            prev,
+            anchor,
+            ...(main !== undefined ? { main } : {}),
+          });
+          if (anchor) this.anchored.add(anchor);
+          if (!this.fenToLink.has(r.fen)) this.fenToLink.set(r.fen, id);
+          // the position it was played from is where alternatives to it start
+          this.remember(before, !!main);
+          this.remember(r.fen, !!main);
+          if (main) this.mainLastFen = r.fen;
+          this.lastFen = r.fen;
+          this.lastLink = id;
+          this.pending = null;
+          hits.push({ start: rawAt(mt.index), end: rawAt(mt.index + mt[0].length), linkId: id });
+          lastEnd = mt.index + mt[0].length;
+          return true;
         }
-        const prev = this.fenToLink.get(before) ?? -1;
-        const anchor = prev >= 0 ? this.links[prev].anchor : this.fenAnchor.get(before) ?? (fromDiagram ? pend!.id : undefined);
-        this.links.push({
-          id,
-          unit,
-          text: raw.slice(rawAt(m.index), rawAt(m.index + m[0].length)),
-          san: r.m.san,
-          uci: r.m.from + r.m.to + (r.m.promotion ?? ''),
-          fenBefore: before,
-          fenAfter: r.fen,
-          prev,
-          anchor,
-        });
-        if (!this.fenToLink.has(r.fen)) this.fenToLink.set(r.fen, id);
-        this.keys.set(keyOf(r.fen), r.fen);
-        this.lastFen = r.fen;
-        this.lastLink = id;
-        this.pending = null;
-        hits.push({ start: rawAt(m.index), end: rawAt(m.index + m[0].length), linkId: id });
-        lastEnd = m.index + m[0].length;
-        done = true;
-        break;
+        return false;
+      };
+      let done = tryFrom(cands);
+      // Moves found further afield count only when the moves after them play out from there
+      // too: one legal move proves little.
+      const ahead = s.slice(m.index + m[0].length, m.index + m[0].length + 240);
+      const confirmed = (before: string) => {
+        const r = this.resolve(before, parsed, false, ahead);
+        if (!r || (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#')))) return false;
+        const f = this.fork(r.fen);
+        f.text(ahead, -1, true);
+        const reach = new Set([r.fen]);
+        let n = 0;
+        for (const l of f.links)
+          if (reach.has(l.fenBefore)) {
+            n++;
+            reach.add(l.fenAfter);
+          }
+        return n >= 2 || (!!sign && n >= 1);
+      };
+      if (!done && num && this.depth === 0) {
+        // a numbered move that fits nowhere: perhaps it starts from a diagram nearby that
+        // hasn't been reached in the text yet (set beside the text), or an earlier one
+        // (diagrams no move has started from yet first: a puzzle waiting for its solution)
+        const order = [
+          ...this.nearby.filter((d) => !this.passed.includes(d.id)),
+          ...this.nearby.filter((d) => this.passed.includes(d.id)).sort((a, b) => this.passed.indexOf(b.id) - this.passed.indexOf(a.id)),
+        ].sort((a, b) => Number(this.anchored.has(a.id)) - Number(this.anchored.has(b.id)));
+        for (const d of order) {
+          if (d.id === this.pending?.id || this.used.has(d.id)) continue;
+          pend = d;
+          if (tryFrom(diagramCands().filter(confirmed))) {
+            if (!this.passed.includes(d.id)) this.used.add(d.id);
+            done = true;
+            break;
+          }
+        }
+      }
+      if (!done && late.length && this.depth === 0) {
+        pend = null;
+        done = tryFrom(late.filter((f) => !cands.includes(f) && confirmed(f)));
       }
       if (!done && num) lastEnd = -1; // a broken sequence stops continuation
     }
@@ -439,22 +603,42 @@ export class Linker {
   }
 }
 
-/** Build lookups to walk the book's lines forwards (first child = main line). */
+/**
+ * Build lookups to walk the book's lines forwards. The first child is the main line: the
+ * move printed in bold when the book marks its main line that way, else the first one written.
+ * A move written more than once (a variation mentions the main move) is kept once, as the
+ * main line if any of its mentions is.
+ */
 export function buildChildren(links: MoveLink[]) {
   const byPrev = new Map<number, number[]>();
   const roots = new Map<string, number[]>();
+  const add = (a: number[], l: MoveLink) => {
+    const same = a.find((i) => links[i].san === l.san);
+    if (same === undefined) a.push(l.id);
+    else if (l.main && !links[same].main) links[same].main = true;
+  };
   for (const l of links) {
     if (l.prev >= 0) {
       const a = byPrev.get(l.prev) ?? [];
-      if (!a.some((i) => links[i].san === l.san)) a.push(l.id);
+      add(a, l);
       byPrev.set(l.prev, a);
     } else {
       const a = roots.get(l.fenBefore) ?? [];
-      if (!a.some((i) => links[i].san === l.san)) a.push(l.id);
+      add(a, l);
       roots.set(l.fenBefore, a);
     }
   }
+  const mainFirst = (a: number[]) => a.sort((x, y) => Number(!!links[y].main) - Number(!!links[x].main));
+  byPrev.forEach(mainFirst);
+  roots.forEach(mainFirst);
   return { byPrev, roots };
+}
+
+/** The book's other moves from the position before this one (the alternatives to it), main line first. */
+export function siblingsOf(links: MoveLink[], children: Children, linkId: number): number[] {
+  const l = links[linkId];
+  const a = l.prev >= 0 ? children.byPrev.get(l.prev) : children.roots.get(l.fenBefore);
+  return a ?? [linkId];
 }
 
 export type Children = ReturnType<typeof buildChildren>;

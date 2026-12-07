@@ -82,6 +82,8 @@ export interface TextChunk {
   w: number;
   h: number;
   eol: boolean;
+  /** Set in a bold (or semibold/black) font: books print their main line this way. */
+  b?: 1;
 }
 
 export interface PageRecord {
@@ -91,6 +93,8 @@ export interface PageRecord {
   version: number;
   diagrams: Diagram[];
   text: TextChunk[];
+  /** Version of the text layer (see TEXT_VERSION): older records lack font weights. */
+  textV?: number;
   /** Set when scanning this page failed; the page can be rescanned. */
   error?: string;
 }
@@ -110,6 +114,8 @@ export interface MoveLink {
   prev: number;
   /** Diagram id this line started from, if any */
   anchor?: string;
+  /** Printed in bold: the book's main line (variations are in the normal weight) */
+  main?: boolean;
 }
 
 export interface BoardMove {
