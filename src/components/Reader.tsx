@@ -152,6 +152,16 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
     [state.links, state.children, state.diagrams, board, revealBoard],
   );
 
+  const bookLines = useMemo(
+    () => ({
+      links: state.links,
+      children: state.children,
+      open: (id: number) => openMove(state.links[id]),
+      weighted: state.links.some((l) => l.main) && state.links.some((l) => l.main === false),
+    }),
+    [state.links, state.children, openMove],
+  );
+
   // keep the board in sync when a diagram is corrected
   const activeFen = activeDiagram?.fen;
   const lastFenRef = useRef<string | undefined>(undefined);
@@ -301,6 +311,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
       onPrevDiagram={state.diagrams.length ? () => stepDiagram(-1) : null}
       onNextDiagram={state.diagrams.length ? () => stepDiagram(1) : null}
       compact={mobile}
+      book={bookLines}
     />
   );
 

@@ -436,10 +436,10 @@ const PageOverlay = memo(function PageOverlay({
         (l.rects ?? []).map((r, k) => (
           <button
             key={`${l.id}-${k}`}
-            className={`move-hit ${activeLinkId === l.id ? 'active' : ''}`}
+            className={`move-hit ${l.main === false ? 'var' : ''} ${activeLinkId === l.id ? 'active' : ''}`}
             style={pct([r[0] - 0.002, r[1], r[2] + 0.004, r[3]])}
             onClick={() => onMove(l)}
-            title={`Show ${l.san} on the board`}
+            title={`Show ${l.san} on the board${l.main === false ? ' (variation)' : l.main ? ' (main line)' : ''}`}
             aria-label={`Move ${l.san}`}
           />
         )),
