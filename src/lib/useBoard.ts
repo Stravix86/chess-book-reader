@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useReducer } from 'react';
 import { Chess } from 'chess.js';
 import type { BoardLine, BoardMove, BoardSource, MoveLink } from '../types';
-import { START_FEN } from './chess';
+import { START_FEN, fenMoveNumber, fenSide } from './chess';
+import { readWritten } from './notation';
 
 export interface BoardState {
   line: BoardLine;
@@ -66,6 +67,27 @@ function reducer(s: BoardState, a: Action): BoardState {
     case 'flip':
       return { ...s, orientation: s.orientation === 'white' ? 'black' : 'white' };
   }
+}
+
+/**
+ * Where on the board's line a move written in the book can be played: the position shown,
+ * else (a move numbered for the other side, or an alternative to a move already made) the
+ * nearest earlier position with that side to move, the one with its move number first.
+ */
+export function placeWritten(s: BoardState, written: string): { idx: number; move: BoardMove } | null {
+  const w = readWritten(written);
+  if (!w) return null;
+  const fenAt = (k: number) => (k === 0 ? s.line.start : s.line.moves[k - 1].fen);
+  let ks = Array.from({ length: s.idx + 1 }, (_, i) => s.idx - i);
+  if (w.side) {
+    ks = ks.filter((k) => fenSide(fenAt(k)) === w.side);
+    ks = [...ks.filter((k) => fenMoveNumber(fenAt(k)) === w.num), ...ks.filter((k) => fenMoveNumber(fenAt(k)) !== w.num)];
+  } else ks = ks.slice(0, 2); // no number: from here (or just before)
+  for (const k of ks) {
+    const r = w.play(fenAt(k));
+    if (r) return { idx: k, move: r };
+  }
+  return null;
 }
 
 export function linkToMove(l: MoveLink): BoardMove {

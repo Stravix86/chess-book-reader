@@ -20,6 +20,8 @@ interface Props {
   onPosition: (c: number, offset: number) => void;
   onDiagram: (d: Diagram) => void;
   onMove: (l: MoveLink) => void;
+  /** A move in the text not linked to the book's lines: play it from the board */
+  onLooseMove: (text: string) => void;
 }
 
 export function EpubView(props: Props) {
@@ -170,6 +172,12 @@ export function EpubView(props: Props) {
       if (l) props.onMove(l);
       return;
     }
+    const lm = t.closest('[data-loose]');
+    if (lm) {
+      e.preventDefault();
+      props.onLooseMove(lm.textContent ?? '');
+      return;
+    }
     const dg = t.closest('[data-diagram]');
     if (dg) {
       e.preventDefault();
@@ -217,7 +225,7 @@ export function EpubView(props: Props) {
   );
 }
 
-function decorateMoves(body: HTMLElement, hits: { start: number; end: number; linkId?: number; fen?: string }[], chapter: number) {
+function decorateMoves(body: HTMLElement, hits: { start: number; end: number; linkId?: number; fen?: string; loose?: true }[], chapter: number) {
   if (!hits.length) return;
   const stream = epubTextStream(body);
   const texts = stream.items.filter((i): i is { kind: 'text'; text: string; start: number; node: Text } => i.kind === 'text' && !!i.node);
@@ -244,6 +252,12 @@ function decorateMoves(body: HTMLElement, hits: { start: number; end: number; li
         span.setAttribute('data-link', String(h.linkId));
         span.setAttribute('role', 'button');
         span.setAttribute('tabindex', '0');
+      } else if (h.loose) {
+        span.className = 'mv loose';
+        span.setAttribute('data-loose', '');
+        span.setAttribute('role', 'button');
+        span.setAttribute('tabindex', '0');
+        span.title = 'Play this move from the board’s position';
       } else {
         span.className = 'mv fen';
         span.setAttribute('data-diagram', h.fenId!);

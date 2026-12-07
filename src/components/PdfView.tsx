@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Diagram, MoveLink, Rect } from '../types';
+import type { Diagram, LooseMove, MoveLink, Rect } from '../types';
+import { writtenLabel } from '../lib/notation';
 import type { BookSession, SessionState } from '../lib/session';
 import { renderPage } from '../lib/pdf';
 
@@ -28,8 +29,12 @@ interface Props {
   onPosition: (page: number, offset: number) => void;
   onDiagram: (d: Diagram) => void;
   onMove: (l: MoveLink) => void;
+  /** A move in the text not linked to the book's lines: play it from the board */
+  onLooseMove: (text: string) => void;
 }
 
+/** (a stable empty list, so pages without such moves don't redraw) */
+const NONE: LooseMove[] = [];
 const GAP = 18;
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 4;
@@ -341,10 +346,12 @@ export const PdfView = memo(function PdfView(props: Props) {
                 <PageOverlay
                   diagrams={diagramsByPage.get(i) ?? []}
                   links={state.linksByUnit.get(i) ?? []}
+                  loose={state.looseByUnit.get(i) ?? NONE}
                   activeLinkId={props.activeLinkId}
                   activeDiagramId={props.activeDiagramId}
                   onDiagram={props.onDiagram}
                   onMove={props.onMove}
+                  onLooseMove={props.onLooseMove}
                   flash={flash && flash.unit === i ? flash : null}
                 />
               )}
@@ -415,14 +422,18 @@ const PdfPageCanvas = memo(function PdfPageCanvas({
 const PageOverlay = memo(function PageOverlay({
   diagrams,
   links,
+  loose,
   activeLinkId,
   activeDiagramId,
   onDiagram,
   onMove,
+  onLooseMove,
   flash,
 }: {
   diagrams: Diagram[];
   links: MoveLink[];
+  loose: LooseMove[];
+  onLooseMove: (text: string) => void;
   activeLinkId: number | null;
   activeDiagramId: string | null;
   onDiagram: (d: Diagram) => void;
@@ -441,6 +452,18 @@ const PageOverlay = memo(function PageOverlay({
             onClick={() => onMove(l)}
             title={`Show ${l.san} on the board${l.main === false ? ' (variation)' : l.main ? ' (main line)' : ''}`}
             aria-label={`Move ${l.san}`}
+          />
+        )),
+      )}
+      {loose.map((l) =>
+        l.rects.map((r, k) => (
+          <button
+            key={`${l.id}-${k}`}
+            className="move-hit loose"
+            style={pct([r[0] - 0.002, r[1], r[2] + 0.004, r[3]])}
+            onClick={() => onLooseMove(l.text)}
+            title={`Play ${writtenLabel(l.text)} from the board's position`}
+            aria-label={`Play ${writtenLabel(l.text)} on the board`}
           />
         )),
       )}
