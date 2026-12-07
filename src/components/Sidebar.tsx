@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { pieceSrc } from './Board';
 import type { Diagram } from '../types';
 import { needsReview, type SessionState } from '../lib/session';
@@ -117,6 +117,13 @@ function DiagramGrid({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [onlyCheck, setOnlyCheck] = useState(false);
+  // one callback for every card, so cards whose diagram hasn't changed aren't drawn again
+  const latest = useRef({ onDiagram, diagrams: state.diagrams });
+  latest.current = { onDiagram, diagrams: state.diagrams };
+  const open = useCallback((id: string) => {
+    const d = latest.current.diagrams.find((x) => x.id === id);
+    if (d) latest.current.onDiagram(d);
+  }, []);
   const toCheck = state.diagrams.filter(needsReview).length;
   const unitName = (u: number) => (isPdf ? `Page ${u + 1}` : `Section ${u + 1}`);
   useEffect(() => {
@@ -176,31 +183,60 @@ function DiagramGrid({
       <div className="dg-grid">
         {state.diagrams.map((d, i) =>
           onlyCheck && !needsReview(d) ? null : (
-          <button key={d.id} className={`dg-card ${d.id === activeId ? 'on' : ''}`} onClick={() => onDiagram(d)}>
-            <div className="dg-thumb">{d.thumb ? <img src={d.thumb} alt="" loading="lazy" /> : <MiniBoard fen={d.fen} />}</div>
-            <div className="dg-meta">
-              <span>
-                #{i + 1} · {isPdf ? `p. ${d.unit + 1}` : `§${d.unit + 1}`}
-              </span>
-              {d.edited || d.reviewed ? (
-                <span className="badge ok" title={d.edited ? 'Corrected by you' : 'Checked by you'}>
-                  <IconCheck size={12} />
-                </span>
-              ) : d.source === 'fen' ? (
-                <span className="badge">FEN</span>
-              ) : needsReview(d) ? (
-                <span className="badge warn" title="The scan is uncertain — check it against the book">
-                  <IconWarn size={12} /> Check
-                </span>
-              ) : null}
-            </div>
-          </button>
+            <DiagramCard
+              key={d.id}
+              id={d.id}
+              n={i + 1}
+              where={isPdf ? `p. ${d.unit + 1}` : `§${d.unit + 1}`}
+              thumb={d.thumb}
+              fen={d.fen}
+              badge={d.edited ? 'edited' : d.reviewed ? 'reviewed' : d.source === 'fen' ? 'fen' : needsReview(d) ? 'check' : null}
+              active={d.id === activeId}
+              onOpen={open}
+            />
           ),
         )}
       </div>
     </div>
   );
 }
+
+/**
+ * One diagram in the list. Its props are plain values, so it is drawn again only when
+ * something it shows has changed (not every time the scanner adds a page).
+ */
+const DiagramCard = memo(function DiagramCard(p: {
+  id: string;
+  n: number;
+  where: string;
+  thumb?: string;
+  fen: string;
+  badge: 'edited' | 'reviewed' | 'fen' | 'check' | null;
+  active: boolean;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <button className={`dg-card ${p.active ? 'on' : ''}`} onClick={() => p.onOpen(p.id)}>
+      <div className="dg-thumb">{p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <MiniBoard fen={p.fen} />}</div>
+      <div className="dg-meta">
+        <span>
+          #{p.n} · {p.where}
+        </span>
+        {p.badge === 'edited' || p.badge === 'reviewed' ? (
+          <span className="badge ok" title={p.badge === 'edited' ? 'Corrected by you' : 'Checked by you'}>
+            <IconCheck size={12} />
+          </span>
+        ) : p.badge === 'fen' ? (
+          <span className="badge">FEN</span>
+        ) : p.badge === 'check' ? (
+          <span className="badge warn" title="The scan is uncertain — check it against the book">
+            <IconWarn size={12} /> Check
+          </span>
+        ) : null}
+      </div>
+    </button>
+  );
+});
 
 export function MiniBoard({ fen, size }: { fen: string; size?: number }) {
   const settings = useSettings();

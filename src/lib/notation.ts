@@ -8,7 +8,7 @@
  * resolve correctly, including variations in parentheses. Diagrams act as
  * anchors: moves that follow a diagram are tried from the diagram's position.
  */
-import { Chess } from 'chess.js';
+import { Chess, type Move } from 'chess.js';
 import type { Diagram, MoveLink } from '../types';
 import { START_FEN, fenMoveNumber, fenSide, withSideAndNumber } from './chess';
 
@@ -262,6 +262,83 @@ export function squareDiff(a: string, b: string) {
   return n;
 }
 
+type Tried = { m: Move; fen: string } | null;
+
+type Man = { t: string; f: number; r: number };
+/** The pieces of the side to move in a position, by kind (a few hundred positions kept). */
+const menCache = new Map<string, Man[]>();
+function menOf(fen: string): Man[] {
+  let men = menCache.get(fen);
+  if (men) return men;
+  men = [];
+  const [placement, side] = fen.split(' ');
+  const white = side !== 'b';
+  let r = 7;
+  let f = 0;
+  for (const ch of placement) {
+    if (ch === '/') {
+      r--;
+      f = 0;
+    } else if (ch >= '1' && ch <= '8') f += +ch;
+    else {
+      if ((ch === ch.toUpperCase()) === white) men.push({ t: ch.toUpperCase(), f, r });
+      f++;
+    }
+  }
+  if (menCache.size > 400) menCache.clear();
+  menCache.set(fen, men);
+  return men;
+}
+
+const SAN_SHAPE = /^([KQRBNP])?([a-h])?([1-8])?x?([a-h])([1-8])/;
+
+/**
+ * Whether any piece of the kind a SAN move names could reach its square at all (ignoring
+ * pieces in the way). Most moves the linker tries are guesses that fail; this rules out
+ * nearly all of them without setting up a board. Never false for a legal move.
+ */
+function couldMove(fen: string, san: string): boolean {
+  const m = SAN_SHAPE.exec(san);
+  if (!m) return true; // castling and anything unusual: let the board decide
+  const t = m[1] ?? 'P';
+  const sf = m[2] ? m[2].charCodeAt(0) - 97 : -1;
+  const sr = m[3] ? +m[3] - 1 : -1;
+  const tf = m[4].charCodeAt(0) - 97;
+  const tr = +m[5] - 1;
+  const up = fen.split(' ')[1] === 'b' ? -1 : 1;
+  for (const p of menOf(fen)) {
+    if (p.t !== t || (sf >= 0 && p.f !== sf) || (sr >= 0 && p.r !== sr)) continue;
+    const df = Math.abs(tf - p.f);
+    const dr = Math.abs(tr - p.r);
+    if (!df && !dr) continue;
+    switch (t) {
+      case 'N':
+        if (df * dr === 2) return true;
+        break;
+      case 'B':
+        if (df === dr) return true;
+        break;
+      case 'R':
+        if (!df || !dr) return true;
+        break;
+      case 'Q':
+        if (df === dr || !df || !dr) return true;
+        break;
+      case 'K':
+        if (df <= 1 && dr <= 1) return true;
+        break;
+      default: {
+        const fwd = (tr - p.r) * up;
+        if (df <= 1 && (fwd === 1 || (fwd === 2 && !df))) return true;
+      }
+    }
+  }
+  return false;
+}
+/** Moves tried from positions (see `Linker.tryMove`), shared by every linker. */
+const moveCache = new Map<string, Tried>();
+const MOVE_CACHE_MAX = 100000;
+
 export class Linker {
   links: MoveLink[] = [];
   /** Corrected FEN (side to move / move number) for diagrams learned from the text */
@@ -361,6 +438,18 @@ export class Linker {
   }
 
   private tryMove(fenBefore: string, san: string, lan: RegExpMatchArray | null) {
+    // the same move is tried from the same position many times over (reading ahead to
+    // confirm a guess, linking again as pages arrive): remember the answers
+    const key = `${fenBefore}|${lan ? lan[0] : san}`;
+    const hit = moveCache.get(key);
+    if (hit !== undefined) return hit;
+    const r = lan || couldMove(fenBefore, san) ? this.tryMoveUncached(fenBefore, san, lan) : null;
+    if (moveCache.size >= MOVE_CACHE_MAX) moveCache.clear();
+    moveCache.set(key, r);
+    return r;
+  }
+
+  private tryMoveUncached(fenBefore: string, san: string, lan: RegExpMatchArray | null) {
     let c: Chess;
     try {
       c = new Chess(fenBefore);

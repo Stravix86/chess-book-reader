@@ -17,7 +17,7 @@ import { componentBoxes, fitBoard, iou, type Box } from './locate';
 import { analyzeBoard } from './cells';
 import { buildLibrary, classify, setBookLibrary, setLibrary } from './classify';
 import { dequantize, pack, unpack } from './features';
-import type { ClassifyRequest, DetectRequest, DetectedBoard, LearnedSample, Reading, WorkerIn } from './protocol';
+import { NO_BITMAPS, type ClassifyRequest, type DetectRequest, type DetectedBoard, type LearnedSample, type Reading, type WorkerIn } from './protocol';
 
 function setBook(samples: LearnedSample[]) {
   setBookLibrary(
@@ -29,9 +29,23 @@ function gridQuality(consistency: number) {
   return Math.max(0.3, Math.min(1, (consistency - 0.75) / 0.2));
 }
 
+/** A page picture's pixels, read here rather than on the main thread when it came as a bitmap. */
+function pixelsOf(req: DetectRequest): Uint8ClampedArray {
+  if (req.data) return req.data;
+  const bmp = req.bitmap!;
+  const ctx = typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(req.width, req.height).getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    bmp.close();
+    throw new Error(NO_BITMAPS);
+  }
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  return ctx.getImageData(0, 0, req.width, req.height).data;
+}
+
 function detect(req: DetectRequest): DetectedBoard[] {
   const { width: w, height: h } = req;
-  const img = makeImg(w, h, normalizePaper(toGray(req.data, w, h), w, h));
+  const img = makeImg(w, h, normalizePaper(toGray(pixelsOf(req), w, h), w, h));
   const cands: Box[] = [...componentBoxes(img, 2, 200), ...componentBoxes(img, 4, 228)];
   // bigger candidates first: a board beats a piece of it
   cands.sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0));

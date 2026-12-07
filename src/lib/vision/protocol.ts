@@ -48,12 +48,17 @@ export interface LearnedSample {
   aspect: number;
 }
 
+/** The worker's answer when it can't read a bitmap's pixels (no OffscreenCanvas there) */
+export const NO_BITMAPS = 'no-offscreen-canvas';
+
 export interface DetectRequest {
   type: 'detect';
   id: number;
   width: number;
   height: number;
-  data: Uint8ClampedArray;
+  /** the pixels, or a picture to read them from in the worker (off the main thread) */
+  data?: Uint8ClampedArray;
+  bitmap?: ImageBitmap;
 }
 
 export interface ClassifyRequest {
