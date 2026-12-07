@@ -602,7 +602,16 @@ export class BookSession {
    */
   async relink(force: boolean) {
     const token = ++this.relinkToken;
-    if (force || !this.cursor) this.cursor = { linker: new Linker(), upTo: 0, fenDiagrams: [], epubHits: new Map(), looseByUnit: new Map() };
+    if (force || !this.cursor) {
+      this.cursor = { linker: new Linker(), upTo: 0, fenDiagrams: [], epubHits: new Map(), looseByUnit: new Map() };
+      // Start from what the scanner read: the text corrects diagrams afresh below. (Earlier
+      // versions took a diagram of the position a move away for a misread one and saved it.)
+      for (const rec of this.records.values())
+        for (const d of rec.diagrams) {
+          const seen = d.detectedFen.split(' ')[0];
+          if (!this.edits.has(d.id) && d.fen.split(' ')[0] !== seen) d.fen = [seen, ...d.fen.split(' ').slice(1)].join(' ');
+        }
+    }
     const cur = this.cursor;
     const { linker, fenDiagrams, epubHits, looseByUnit } = cur;
     const total = this.state.scan.total;
