@@ -14,6 +14,9 @@ import { Linker, buildChildren, type Children, type TextHit } from './notation';
 /** Bump to force re-analysis of stored pages after detector improvements. */
 export const SCAN_VERSION = 11;
 
+/** Bump when the text layer gains information (1: font weights); pages are re-read, not re-scanned. */
+export const TEXT_VERSION = 1;
+
 /** Below this, an unreviewed scanned diagram is checked with the user before analysis. */
 export const REVIEW_THRESHOLD = 0.8;
 
@@ -198,6 +201,7 @@ export class BookSession {
       this.publishDiagrams();
       this.relink(true);
       void this.scanLoop();
+      void this.refreshText();
     } catch (e) {
       this.set({ status: 'error', error: (e as Error).message });
     }
@@ -274,7 +278,9 @@ export class BookSession {
   private async analyzePdfPage(p: number): Promise<PageRecord> {
     const doc = this.state.pdf!.doc;
     const page = await doc.getPage(p + 1);
-    const [{ canvas, boards }, text] = await Promise.all([detectPdfPage(page), pageText(page)]);
+    const { canvas, boards } = await detectPdfPage(page);
+    // after drawing: the page's fonts are loaded, so their weights can be read
+    const text = await pageText(page);
     page.cleanup();
     const W = canvas.width;
     const H = canvas.height;
@@ -308,7 +314,30 @@ export class BookSession {
       });
     }
     canvas.width = canvas.height = 0;
-    return { key: `${this.state.book.id}:${p}`, bookId: this.state.book.id, page: p, version: SCAN_VERSION, diagrams, text };
+    return { key: `${this.state.book.id}:${p}`, bookId: this.state.book.id, page: p, version: SCAN_VERSION, diagrams, text, textV: TEXT_VERSION };
+  }
+
+  /** Re-read the text of pages scanned before the text layer had font weights (no rescan). */
+  private async refreshText() {
+    const doc = this.state.pdf?.doc;
+    if (!doc) return;
+    const stale = [...this.records.values()].filter((r) => !r.error && r.textV !== TEXT_VERSION).sort((a, b) => a.page - b.page);
+    let n = 0;
+    for (const rec of stale) {
+      await quiet();
+      if (this.closed) return;
+      try {
+        const page = await doc.getPage(rec.page + 1);
+        rec.text = await pageText(page);
+        rec.textV = TEXT_VERSION;
+        page.cleanup();
+        await db.putPage(rec);
+      } catch (e) {
+        console.warn('text refresh failed for page', rec.page, e);
+      }
+      if (++n % 16 === 0) this.scheduleRelink();
+    }
+    if (n) this.scheduleRelink();
   }
 
   // ------------------------------------------------------------------ EPUB
@@ -572,9 +601,13 @@ export class BookSession {
         return cx > d.bbox[0] - 0.01 && cx < d.bbox[0] + d.bbox[2] + 0.01 && cy > d.bbox[1] - 0.01 && cy < d.bbox[1] + d.bbox[3] + 0.01;
       });
     const chunks = rec.text.filter((c) => !inside(c));
+    linker.pageDiagrams(p, diagrams);
     // build text with char→chunk map
     let text = '';
     const map: { chunk: number; start: number }[] = [];
+    // which characters are in bold (when this page's text knows its font weights)
+    const weights = rec.textV === TEXT_VERSION;
+    const bold: number[] = [];
     chunks.forEach((c, i) => {
       if (i > 0) {
         const prev = chunks[i - 1];
@@ -585,6 +618,10 @@ export class BookSession {
       }
       map.push({ chunk: i, start: text.length });
       text += c.s;
+      if (weights) {
+        while (bold.length < text.length - c.s.length) bold.push(0);
+        for (let k = 0; k < c.s.length; k++) bold.push(c.b ? 1 : 0);
+      }
     });
     // diagram insertion points
     const inserts = diagrams
@@ -597,7 +634,7 @@ export class BookSession {
     let fenN = 0;
     const runText = (from: number, to: number) => {
       if (to <= from) return;
-      const hits = linker.text(text.slice(from, to), p);
+      const hits = linker.text(text.slice(from, to), p, false, weights ? bold.slice(from, to) : undefined);
       for (const h of hits) {
         const rects = this.rectsFor(chunks, map, from + h.start, from + h.end);
         if (h.linkId !== undefined) linker.links[h.linkId].rects = rects;
@@ -648,11 +685,12 @@ export class BookSession {
     }
     const allHits: TextHit[] = [];
     let buf = '';
+    let bold: number[] = [];
     let bufStart = 0;
     let fenN = 0;
     const flush = () => {
       if (!buf) return;
-      for (const h of linker.text(buf, c)) {
+      for (const h of linker.text(buf, c, false, bold)) {
         const hit = { ...h, start: h.start + bufStart, end: h.end + bufStart };
         if (h.fen) {
           const d: Diagram = {
@@ -665,11 +703,13 @@ export class BookSession {
         allHits.push(hit);
       }
       buf = '';
+      bold = [];
     };
     for (const item of stream.items) {
       if (item.kind === 'text') {
         if (!buf) bufStart = item.start;
         buf += item.text;
+        for (let k = 0; k < item.text.length; k++) bold.push(item.bold ? 1 : 0);
       } else {
         flush();
         for (const d of diagrams.filter((x) => x.img === item.path)) linker.diagram(d);
@@ -682,14 +722,21 @@ export class BookSession {
 
 /** Text stream over a chapter DOM: text nodes in order, block boundaries as "\n". */
 export function epubTextStream(body: HTMLElement) {
-  const items: ({ kind: 'text'; text: string; start: number; node?: Text } | { kind: 'img'; path: string })[] = [];
+  const items: ({ kind: 'text'; text: string; start: number; node?: Text; bold?: boolean } | { kind: 'img'; path: string })[] = [];
   let offset = 0;
   const BLOCK = /^(p|div|li|h[1-6]|br|tr|td|th|blockquote|section|figure|figcaption|dd|dt|pre|table)$/i;
-  const walk = (n: Node) => {
+  /** Bold by markup: <b>/<strong>, a bold inline style, or a class named for it. */
+  const isBold = (el: Element) => {
+    if (el.localName === 'b' || el.localName === 'strong') return true;
+    const w = (el as HTMLElement).style?.fontWeight;
+    if (w && (w === 'bold' || w === 'bolder' || Number(w) >= 600)) return true;
+    return /(^|[\s_-])(bold|strong|main-?line|mainline)([\s_-]|$)/i.test(el.getAttribute('class') ?? '');
+  };
+  const walk = (n: Node, bold: boolean) => {
     if (n.nodeType === Node.TEXT_NODE) {
       const t = (n as Text).data;
       if (t) {
-        items.push({ kind: 'text', text: t, start: offset, node: n as Text });
+        items.push({ kind: 'text', text: t, start: offset, node: n as Text, bold });
         offset += t.length;
       }
       return;
@@ -706,13 +753,14 @@ export function epubTextStream(body: HTMLElement) {
       items.push({ kind: 'text', text: '\n', start: offset });
       offset += 1;
     }
-    for (const ch of Array.from(el.childNodes)) walk(ch);
+    const b = bold || isBold(el);
+    for (const ch of Array.from(el.childNodes)) walk(ch, b);
     if (block) {
       items.push({ kind: 'text', text: '\n', start: offset });
       offset += 1;
     }
   };
-  walk(body);
+  walk(body, false);
   return { items, length: offset };
 }
 

@@ -21,6 +21,8 @@ export async function openPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
     cMapPacked: true,
     standardFontDataUrl: base + 'standard_fonts/',
     iccUrl: base + 'iccs/',
+    // keeps each font's name, which says whether it is bold (books print main lines in bold)
+    fontExtraProperties: true,
   });
   const doc = await task.promise;
   tasks.set(doc, task);
@@ -63,9 +65,32 @@ export async function renderPage(page: PDFPageProxy, canvas: HTMLCanvasElement, 
   return task;
 }
 
+/** Font names that mean a heavier weight: Bold, Black, Heavy, Demi, Semibold, "Bd". */
+const HEAVY = /bold|black|heavy|demi|semibd|extrabd|ultrabd|(?:^|[-_ ,+])(?:bd|sb|db)(?:it|i)?$/i;
+
+/** Which of the page's fonts are bold. Fonts load as the page is drawn; otherwise load them here. */
+async function boldFonts(page: PDFPageProxy, names: Set<string>): Promise<Set<string>> {
+  const objs = page.commonObjs as unknown as { has(id: string): boolean; get(id: string): unknown };
+  if ([...names].some((n) => !objs.has(n))) await page.getOperatorList().catch(() => null);
+  const out = new Set<string>();
+  for (const n of names) {
+    try {
+      if (!objs.has(n)) continue;
+      const f = objs.get(n) as { name?: string; bold?: boolean; black?: boolean } | null;
+      if (f && (f.bold || f.black || HEAVY.test((f.name ?? '').replace(/^[A-Z]{6}\+/, '')))) out.add(n);
+    } catch {
+      /* not a font we can read */
+    }
+  }
+  return out;
+}
+
 export async function pageText(page: PDFPageProxy): Promise<TextChunk[]> {
   const vp = page.getViewport({ scale: 1 });
   const tc = await page.getTextContent();
+  const names = new Set<string>();
+  for (const it of tc.items) if ('fontName' in it && it.str) names.add(it.fontName);
+  const bold = await boldFonts(page, names);
   const out: TextChunk[] = [];
   for (const it of tc.items) {
     if (!('str' in it)) continue;
@@ -83,6 +108,7 @@ export async function pageText(page: PDFPageProxy): Promise<TextChunk[]> {
       w: (it.width * (vp.scale || 1)) / vp.width,
       h: (fontH * 1.08) / vp.height,
       eol: !!it.hasEOL,
+      ...(bold.has(it.fontName) ? { b: 1 as const } : {}),
     });
   }
   return out;
