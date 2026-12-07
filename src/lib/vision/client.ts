@@ -1,4 +1,4 @@
-import type { DetectedBoard, LearnedSample, PackedFeatures, PieceTemplate, Reading, TemplateSet } from './protocol';
+import { NO_BITMAPS, type DetectedBoard, type LearnedSample, type PackedFeatures, type PieceTemplate, type Reading, type TemplateSet } from './protocol';
 
 const SIZE = 96;
 const KEYS = ['K', 'Q', 'R', 'B', 'N', 'P', 'k', 'q', 'r', 'b', 'n', 'p'];
@@ -269,6 +269,26 @@ class VisionClient {
   /** Find and read boards in an image. Calls are serialized to keep memory bounded. */
   detect(image: ImageData): Promise<DetectedBoard[]> {
     return this.request({ type: 'detect', width: image.width, height: image.height, data: image.data }, [image.data.buffer]);
+  }
+
+  private bitmaps = typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined';
+
+  /**
+   * Find and read boards in a drawn page. Its pixels are read in the worker where it can:
+   * reading a big page's pixels on the main thread takes long enough to catch a drag.
+   */
+  async detectCanvas(canvas: HTMLCanvasElement): Promise<DetectedBoard[]> {
+    if (this.bitmaps) {
+      try {
+        const bitmap = await createImageBitmap(canvas);
+        return await this.request({ type: 'detect', width: canvas.width, height: canvas.height, bitmap }, [bitmap]);
+      } catch (e) {
+        if (!(e instanceof VisionError && e.message === NO_BITMAPS) && e instanceof VisionError) throw e;
+        this.bitmaps = false; // read them here from now on
+      }
+    }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    return this.detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
   }
 
   /** Re-read boards from stored features (e.g. after learning this book's pieces). */

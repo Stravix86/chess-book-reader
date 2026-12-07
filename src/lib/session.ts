@@ -139,6 +139,25 @@ const measureCtx = (() => {
 })();
 
 
+interface LinkCursor {
+  linker: Linker;
+  /** the next unit to read */
+  upTo: number;
+  fenDiagrams: Diagram[];
+  epubHits: Map<number, TextHit[]>;
+  looseByUnit: Map<number, LooseMove[]>;
+}
+
+/** Longest stretch of linking work between chances for the browser to handle a touch. */
+const SLICE_MS = 8;
+
+/** Let the browser handle pending input and draw a frame before carrying on. */
+function yieldToInput() {
+  const sch = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sch?.yield) return sch.yield();
+  return new Promise<void>((r) => setTimeout(r, 0));
+}
+
 export class BookSession {
   state: SessionState;
   private listeners = new Set<() => void>();
@@ -148,6 +167,12 @@ export class BookSession {
   private closed = false;
   private relinkTimer: ReturnType<typeof setTimeout> | null = null;
   private relinkToken = 0;
+  /**
+   * Where move linking has got to: the linker after reading units 0..upTo-1 in order,
+   * and what it produced. Pages scanned later are read on from here instead of from the
+   * start of the book; anything that changes a unit already read starts it over.
+   */
+  private cursor: LinkCursor | null = null;
   private streams = new Map<number, ReturnType<typeof epubTextStream>>();
 
   constructor(book: BookMeta) {
@@ -174,9 +199,32 @@ export class BookSession {
   };
   getState = () => this.state;
 
-  private set(patch: Partial<SessionState>) {
+  private notifyLater = false;
+
+  /**
+   * Update the state and tell the views. Background updates (the scanner's progress,
+   * new diagrams and links) wait while the user is dragging or scrolling: re-rendering
+   * the reader mid-gesture would cost frames. They are shown once the app is left alone.
+   */
+  private set(patch: Partial<SessionState>, background = false) {
     this.state = { ...this.state, ...patch };
+    if (background && isBusy()) {
+      if (this.notifyLater) return;
+      this.notifyLater = true;
+      void quiet().then(() => {
+        if (!this.notifyLater || this.closed) return;
+        this.notifyLater = false;
+        this.listeners.forEach((l) => l());
+      });
+      return;
+    }
+    this.notifyLater = false;
     this.listeners.forEach((l) => l());
+  }
+
+  /** A unit's text or diagrams changed: linking must read it (and what follows) again. */
+  private touched(unit: number) {
+    if (this.cursor && unit < this.cursor.upTo) this.cursor = null;
   }
 
   close() {
@@ -233,6 +281,7 @@ export class BookSession {
   /** Scan a page/chapter again (after a failure, or when the user asks). */
   rescan(unit: number) {
     this.records.delete(unit);
+    this.touched(unit);
     this.priority.unshift(unit);
     this.set({ scan: { ...this.state.scan, done: this.records.size, complete: false }, scanErrors: this.errors() });
     this.publishDiagrams();
@@ -252,23 +301,25 @@ export class BookSession {
         const rec = this.state.pdf ? await this.analyzePdfPage(u) : await this.analyzeChapter(u);
         if (this.closed) return;
         this.records.set(u, rec);
+        this.touched(u);
         await db.putPage(rec);
       } catch (e) {
         console.warn('scan failed for unit', u, e);
         const error = e instanceof VisionError ? e.message : `This ${this.state.pdf ? 'page' : 'chapter'} couldn’t be scanned (${(e as Error)?.message ?? e}).`;
         // not persisted: the next visit tries again
         this.records.set(u, { key: `${this.state.book.id}:${u}`, bookId: this.state.book.id, page: u, version: SCAN_VERSION, diagrams: [], text: [], error });
+        this.touched(u);
       }
-      this.set({ scan: { ...this.state.scan, done: this.records.size }, scanErrors: this.errors() });
-      this.publishDiagrams();
+      this.set({ scan: { ...this.state.scan, done: this.records.size }, scanErrors: this.errors() }, true);
+      this.publishDiagrams(undefined, true);
       this.scheduleRelink();
       // the next page waits until the user leaves the app alone for a moment
       await quiet();
     }
     this.scanning = false;
     if (this.closed) return;
-    this.set({ scan: { ...this.state.scan, done: this.records.size, complete: true } });
-    await this.relink(true);
+    this.set({ scan: { ...this.state.scan, done: this.records.size, complete: true } }, true);
+    await this.relink(false);
     void this.relearn();
     db.patchBook(this.state.book.id, {
       scan: { done: this.records.size, total: this.state.scan.total, complete: true, version: SCAN_VERSION },
@@ -333,6 +384,7 @@ export class BookSession {
         const page = await doc.getPage(rec.page + 1);
         rec.text = await pageText(page);
         rec.textV = TEXT_VERSION;
+        this.touched(rec.page);
         page.cleanup();
         await db.putPage(rec);
       } catch (e) {
@@ -402,6 +454,7 @@ export class BookSession {
       const rec = await this.analyzeChapter(c);
       if (!this.records.has(c)) {
         this.records.set(c, rec);
+        this.touched(c);
         await db.putPage(rec);
         this.publishDiagrams();
         this.scheduleRelink();
@@ -412,12 +465,12 @@ export class BookSession {
 
   // ------------------------------------------------------------------ diagrams & links
 
-  private publishDiagrams(extra: Diagram[] = this.state.diagrams.filter((d) => d.source === 'fen')) {
+  private publishDiagrams(extra: Diagram[] = this.state.diagrams.filter((d) => d.source === 'fen'), background = false) {
     const all: Diagram[] = [];
     for (const rec of this.records.values()) for (const d of rec.diagrams) all.push(this.edits.get(d.id) ?? d);
     all.push(...extra.map((d) => this.edits.get(d.id) ?? d));
     all.sort((a, b) => a.order - b.order);
-    this.set({ diagrams: all });
+    this.set({ diagrams: all }, background);
   }
 
   async saveDiagram(d: Diagram) {
@@ -494,7 +547,7 @@ export class BookSession {
       for (let k = 0; k < Math.min(12, list.length); k++) kept.push(list[Math.floor(k * step)]);
     }
     vision.setBook(kept);
-    this.set({ learned: kept.length });
+    this.set({ learned: kept.length }, true);
     if (!kept.length) return;
     // re-read diagrams that nobody has checked
     const targets: { rec: PageRecord; d: Diagram }[] = [];
@@ -540,34 +593,48 @@ export class BookSession {
     }, 1500);
   }
 
-  /** Re-run move linking over everything scanned so far (in reading order). */
+  /**
+   * Link the book's moves to positions, reading everything scanned so far in order.
+   * Normally this reads on from where the last run stopped (see `cursor`); `force`
+   * starts from the first page (after a diagram was corrected, say). The work is cut
+   * into slices of a few milliseconds and waits while the user is touching the app, so
+   * a drag never lands in the middle of a long step.
+   */
   async relink(force: boolean) {
     const token = ++this.relinkToken;
-    const linker = new Linker();
+    if (force || !this.cursor) this.cursor = { linker: new Linker(), upTo: 0, fenDiagrams: [], epubHits: new Map(), looseByUnit: new Map() };
+    const cur = this.cursor;
+    const { linker, fenDiagrams, epubHits, looseByUnit } = cur;
     const total = this.state.scan.total;
     const diagramsByUnit = new Map<number, Diagram[]>();
     for (const d of this.state.diagrams) if (d.source === 'image') diagramsByUnit.set(d.unit, [...(diagramsByUnit.get(d.unit) ?? []), d]);
-    const fenDiagrams: Diagram[] = [];
-    const epubHits = new Map<number, TextHit[]>();
-    const looseByUnit = new Map<number, LooseMove[]>();
-    for (let u = 0; u < total; u++) {
+    let slice = performance.now();
+    for (let u = cur.upTo; u < total; u++) {
+      if (performance.now() - slice > SLICE_MS) {
+        await yieldToInput();
+        if (isBusy()) await quiet();
+        if (token !== this.relinkToken || this.closed || this.cursor !== cur) return;
+        slice = performance.now();
+      }
       if (!this.records.has(u)) {
         if (this.state.pdf) break; // stop at the first gap: context must be read in order
+        cur.upTo = u + 1;
         continue;
       }
       if (this.state.pdf) {
         looseByUnit.set(u, this.linkPdfPage(linker, u, diagramsByUnit.get(u) ?? [], fenDiagrams));
       } else {
         const hits = await this.linkChapter(linker, u, diagramsByUnit.get(u) ?? [], fenDiagrams);
+        if (token !== this.relinkToken || this.closed || this.cursor !== cur) return;
         epubHits.set(u, hits);
       }
-      if (u % 8 === 7) {
-        await new Promise((r) => setTimeout(r, 0));
-        if (isBusy()) await quiet();
-        if (token !== this.relinkToken || this.closed) return;
-      }
+      cur.upTo = u + 1;
     }
-    if (token !== this.relinkToken || this.closed) return;
+    if (performance.now() - slice > SLICE_MS) {
+      await yieldToInput();
+      if (isBusy()) await quiet();
+    }
+    if (token !== this.relinkToken || this.closed || this.cursor !== cur) return;
     // apply side-to-move/move-number learned from the text to diagrams the user hasn't edited
     if (linker.diagramFens.size) {
       for (const rec of this.records.values())
@@ -589,10 +656,13 @@ export class BookSession {
     this.textCorrected = new Map([...linker.corrected].map((id) => [id, linker.diagramFens.get(id)!]));
     const links = linker.links;
     const byUnit = new Map<number, MoveLink[]>();
-    for (const l of links) byUnit.set(l.unit, [...(byUnit.get(l.unit) ?? []), l]);
-    this.publishDiagrams(fenDiagrams);
-    this.set({ links, children: buildChildren(links), linksByUnit: byUnit, looseByUnit, epubHits });
-    void force;
+    for (const l of links) {
+      const list = byUnit.get(l.unit);
+      if (list) list.push(l);
+      else byUnit.set(l.unit, [l]);
+    }
+    this.publishDiagrams([...fenDiagrams], !force);
+    this.set({ links: [...links], children: buildChildren(links), linksByUnit: byUnit, looseByUnit: new Map(looseByUnit), epubHits: new Map(epubHits) }, !force);
   }
 
   /** Link a page's moves; returns the moves that couldn't be linked. */

@@ -8,10 +8,10 @@ const mean = (bs: DetectedBoard[]) => bs.reduce((a, b) => a + b.confidence, 0) /
 async function scanAt(page: PDFPageProxy, canvas: HTMLCanvasElement, width: number) {
   await quiet();
   await renderPage(page, canvas, width, true);
-  // reading a page's pixels is one long step on the main thread: not mid-gesture
+  // the page's pixels are read in the vision worker where the browser allows it (else
+  // here, in one long step on the main thread: so not mid-gesture)
   await quiet();
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  return vision.detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  return vision.detectCanvas(canvas);
 }
 
 /**
