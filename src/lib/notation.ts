@@ -262,6 +262,28 @@ export function squareDiff(a: string, b: string) {
   return n;
 }
 
+/**
+ * Whether two placements differ the way positions a few moves apart do, rather than the
+ * way a misread picture does: some piece has left one square and the same kind of piece
+ * stands on another. (A misread loses a piece, invents one, or takes one kind for
+ * another; it doesn't move a piece somewhere else.)
+ */
+export function movedApart(a: string, b: string) {
+  const ex = (p: string) => p.split('/').map((r) => r.replace(/\d/g, (n) => '.'.repeat(Number(n)))).join('');
+  const A = ex(a);
+  const B = ex(b);
+  if (A.length !== 64 || B.length !== 64) return true;
+  const gone = new Set<string>();
+  const came = new Set<string>();
+  for (let i = 0; i < 64; i++)
+    if (A[i] !== B[i]) {
+      if (A[i] !== '.') gone.add(A[i]);
+      if (B[i] !== '.') came.add(B[i]);
+    }
+  for (const p of gone) if (came.has(p)) return true;
+  return false;
+}
+
 type Tried = { m: Move; fen: string } | null;
 
 type Man = { t: string; f: number; r: number };
@@ -424,6 +446,8 @@ export class Linker {
       d.source === 'image' &&
       !d.edited &&
       squareDiff(placementOf(this.lastFen), placementOf(fen)) <= 4 &&
+      // a diagram of the position a move or two earlier or later is right as it is
+      !movedApart(placementOf(this.lastFen), placementOf(fen)) &&
       (d.sideGuessed || fenSide(this.lastFen) === fenSide(fen))
     ) {
       // Almost the position reached in the text: trust the book's moves over a
