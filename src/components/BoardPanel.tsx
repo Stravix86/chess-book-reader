@@ -7,7 +7,8 @@ import type { Config } from 'chessground/config';
 import type { DrawBrushes, DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { Board, pieceSrc } from './Board';
-import type { Diagram } from '../types';
+import type { BoardMove, Diagram, MoveLink } from '../types';
+import { siblingsOf, type Children } from '../lib/notation';
 import type { BoardApi } from '../lib/useBoard';
 import { engine, evalToBar, formatEval, type EngineState } from '../lib/engine';
 import { setSettings, useSettings } from '../lib/settings';
@@ -31,6 +32,40 @@ interface Props {
   onPrevDiagram: (() => void) | null;
   onNextDiagram: (() => void) | null;
   compact?: boolean;
+  /** The book's moves, to show its other lines (variations) beside the one on the board */
+  book?: BookLines | null;
+}
+
+export interface BookLines {
+  links: MoveLink[];
+  children: Children;
+  /** Load the book's line through this move */
+  open: (linkId: number) => void;
+  /** The book prints its main line in bold and its variations in the normal weight */
+  weighted: boolean;
+}
+
+/** The move the line takes at each of its moves, and the book's alternatives there (main line first). */
+function bookChoices(book: BookLines, m: BoardMove) {
+  if (m.linkId === undefined) return null;
+  const l = book.links[m.linkId];
+  if (!l) return null;
+  const sib = siblingsOf(book.links, book.children, l.id);
+  const mainId = sib[0];
+  return { link: l, onMain: book.links[mainId]?.san === l.san, mainId, alts: sib.filter((id) => book.links[id].san !== l.san) };
+}
+
+/** The first few moves of the line starting with this move. */
+function preview(book: BookLines, id: number, max = 4) {
+  const ids = [id];
+  let t = id;
+  while (ids.length < max) {
+    const n = book.children.byPrev.get(t)?.[0];
+    if (n === undefined) break;
+    ids.push(n);
+    t = n;
+  }
+  return { ids, more: (book.children.byPrev.get(t)?.length ?? 0) > 0 };
 }
 
 /** Added to chessground's own brushes (merged into them, so the defaults stay). */
@@ -186,6 +221,16 @@ export function BoardPanel(props: Props) {
   const startFen = board.state.line.start;
   const doubts = props.review?.doubts?.length ?? 0;
   const diverged = board.state.divergedAt !== null;
+  // where the line leaves the book's main line for a variation
+  const book = props.book ?? null;
+  const offMain = useMemo(() => {
+    if (!book) return null;
+    for (const m of moves) {
+      const c = bookChoices(book, m);
+      if (c && !c.onMain) return c.mainId;
+    }
+    return null;
+  }, [book, moves]);
 
   const status = (() => {
     if (!playable) return null;
@@ -402,8 +447,13 @@ export function BoardPanel(props: Props) {
               <IconUndo size={14} /> Back to book line
             </button>
           )}
+          {!diverged && offMain !== null && book && (
+            <button className="chip-btn accent" onClick={() => book.open(offMain)} title="Leave this variation for the book's main line">
+              <IconUndo size={14} /> Main line
+            </button>
+          )}
         </div>
-        <MoveList board={board} startFen={startFen} />
+        <MoveList board={board} startFen={startFen} book={book} />
       </section>
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -446,7 +496,7 @@ function PromotionPicker({
   );
 }
 
-function MoveList({ board, startFen }: { board: BoardApi; startFen: string }) {
+function MoveList({ board, startFen, book }: { board: BoardApi; startFen: string; book: BookLines | null }) {
   const moves = board.state.line.moves;
   const ref = useRef<HTMLDivElement>(null);
   const div = board.state.divergedAt;
@@ -465,26 +515,53 @@ function MoveList({ board, startFen }: { board: BoardApi; startFen: string }) {
         <p className="hint">Drag a piece or tap a square to play a move. Moves written in the book are clickable in the text.</p>
       </div>
     );
-  let fen = startFen;
-  const items = moves.map((m, i) => {
+  const numOf = (before: string, first: boolean) =>
+    fenSide(before) === 'w' ? `${fenMoveNumber(before)}.` : first ? `${fenMoveNumber(before)}…` : '';
+  let afterVariation = false;
+  const items = moves.flatMap((m, i) => {
     const before = i === 0 ? startFen : moves[i - 1].fen;
-    fen = m.fen;
-    const side = fenSide(before);
-    const showNum = side === 'w' || i === 0;
-    const num = showNum ? `${fenMoveNumber(before)}${side === 'w' ? '.' : '…'}` : '';
+    const num = numOf(before, i === 0 || afterVariation);
     const fromBook = m.linkId !== undefined;
-    return (
+    // the book's own lines: its moves in bold or not as printed, its other moves here in brackets
+    const c = book && div === null ? bookChoices(book, m) : null;
+    const weight = book?.weighted && c ? (c.link.main ? 'main' : 'var') : '';
+    const out = [
       <button
         key={i}
-        className={`mv-item ${board.state.idx === i + 1 ? 'current' : ''} ${fromBook ? 'book' : 'own'} ${div !== null && i >= div ? 'explore' : ''}`}
+        className={`mv-item ${board.state.idx === i + 1 ? 'current' : ''} ${fromBook ? 'book' : 'own'} ${weight} ${div !== null && i >= div ? 'explore' : ''}`}
         onClick={() => board.go(i + 1)}
       >
         {num && <span className="num">{num}</span>}
         {m.san}
-      </button>
-    );
+      </button>,
+    ];
+    afterVariation = false;
+    for (const alt of c?.alts.slice(0, 3) ?? []) {
+      const p = preview(book!, alt);
+      afterVariation = true;
+      out.push(
+        <span key={`${i}-v${alt}`} className="mv-var" role="group" aria-label="Variation">
+          {p.ids.map((id, k) => {
+            const l = book!.links[id];
+            const n = numOf(l.fenBefore, k === 0);
+            return (
+              <button
+                key={id}
+                className={`mv-alt ${book!.weighted && l.main ? 'main' : ''}`}
+                onClick={() => book!.open(id)}
+                title={k === 0 ? 'Play this variation' : undefined}
+              >
+                {n && <span className="num">{n}</span>}
+                {l.san}
+              </button>
+            );
+          })}
+          {p.more && <span className="mv-more">…</span>}
+        </span>,
+      );
+    }
+    return out;
   });
-  void fen;
   return (
     <div className="move-list" ref={ref}>
       <button className={`mv-item start ${board.state.idx === 0 ? 'current' : ''}`} onClick={() => board.go(0)}>
