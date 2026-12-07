@@ -161,6 +161,11 @@ function cellDist(a: CellFeat, b: CellFeat, refH: number) {
 export const classifyDebug: { fn: null | ((info: { costs: Record<string, number>[]; blended: Record<string, number>[]; labels: string[]; clusters: number[][] }) => void) } = { fn: null };
 
 const EMPTY_COST = 1;
+/**
+ * How much worse than its own reading a square's king reading may be for the board still
+ * to count as showing that king (a real king, even a smudged one, is far closer).
+ */
+const KINGLESS_GAP = 0.2;
 const TYPICAL_MAX: Record<string, number> = { K: 1, Q: 1, R: 2, B: 2, N: 2, P: 8 };
 
 export interface Classified {
@@ -263,14 +268,33 @@ export function classify(inp: ClassifyInput): Classified {
     if ((row === 0 || row === 7) && (labels[i] === 'P' || labels[i] === 'p')) reassign(i, (l) => l === 'P' || l === 'p');
   }
   // exactly one king per side, chosen together: a king read in the wrong colour is
-  // recoloured rather than another piece being turned into the missing king
+  // recoloured rather than another piece being turned into the missing king. Diagrams
+  // of a pawn structure (or a few pieces) show no kings: when nothing on the board looks
+  // like a king, none is made up (it would take the place of a piece that is there).
   {
     const occ: number[] = [];
     for (let i = 0; i < 64; i++) if (occupied[i] || labels[i]) occ.push(i);
-    if (occ.length >= 2) {
-      const cur = (i: number) => blended[i][labels[i]] ?? 0;
-      // best reading that isn't a king (for kings that have to give way)
-      const alt = (i: number) => ranked(blended[i]).find(([l]) => l !== 'K' && l !== 'k' && legalAt(i, l) && (l !== '' || !occupied[i]))!;
+    const cur = (i: number) => blended[i][labels[i]] ?? 0;
+    const looksLike = (k: 'K' | 'k') => labels.includes(k) || occ.some((i) => blended[i][k] - cur(i) <= KINGLESS_GAP);
+    const needW = looksLike('K');
+    const needB = looksLike('k');
+    // best reading that isn't a king (for kings that have to give way)
+    const alt = (i: number) => ranked(blended[i]).find(([l]) => l !== 'K' && l !== 'k' && legalAt(i, l) && (l !== '' || !occupied[i]))!;
+    if (needW !== needB) {
+      // one king only: the likeliest square for it, and no second one
+      const k = needW ? 'K' : 'k';
+      let bi = -1;
+      for (const i of occ) if (bi < 0 || blended[i][k] - cur(i) < blended[bi][k] - cur(bi)) bi = i;
+      let changed = false;
+      for (const i of occ) {
+        const want = i === bi ? k : labels[i] === 'K' || labels[i] === 'k' ? alt(i)[0] : labels[i];
+        if (want !== labels[i]) {
+          labels[i] = want;
+          changed = true;
+        }
+      }
+      if (changed) fixes++;
+    } else if (needW && occ.length >= 2) {
       let base = 0;
       for (const i of occ) if (labels[i] === 'K' || labels[i] === 'k') base += alt(i)[1] - cur(i);
       const giveBack = (i: number) => (labels[i] === 'K' || labels[i] === 'k' ? alt(i)[1] - cur(i) : 0);
