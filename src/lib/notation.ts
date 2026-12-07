@@ -130,6 +130,8 @@ export interface TextHit {
   end: number;
   linkId?: number;
   fen?: string;
+  /** A move the book's text couldn't be followed to: it can still be played from the board */
+  loose?: true;
 }
 
 interface Snapshot {
@@ -405,6 +407,8 @@ export class Linker {
     };
     const hits: TextHit[] = [];
     let lastEnd = continued ? 0 : -1;
+    /** End of the last move found, linked or not (a run of moves in the text) */
+    let moveEnd = continued ? 0 : -1;
     const re = new RegExp(TOKEN_RE); // its own position: reading ahead runs this re-entrantly
     let m: RegExpExecArray | null;
     while ((m = re.exec(s))) {
@@ -585,6 +589,17 @@ export class Linker {
         pend = null;
         done = tryFrom(late.filter((f) => !cands.includes(f) && confirmed(f)));
       }
+      const tokenEnd = m.index + m[0].length;
+      if (!done) {
+        // Not followed, but plainly a move: numbered, a piece move or capture, or one of a run
+        // of moves. (A lone square in prose — "the e4 square" — is left alone.)
+        const runGap = moveEnd >= 0 ? s.slice(moveEnd, m.index) : null;
+        const inRun = runGap !== null && runGap.length < 14 && GAP_OK.test(runGap);
+        if (num || plainPiece || /x/.test(parsed.rest) || inRun) {
+          hits.push({ start: rawAt(m.index), end: rawAt(tokenEnd), loose: true });
+          moveEnd = tokenEnd;
+        }
+      } else moveEnd = tokenEnd;
       if (!done && num) lastEnd = -1; // a broken sequence stops continuation
     }
     this.seenSinceMove++;
@@ -601,6 +616,59 @@ export class Linker {
       return null;
     }
   }
+}
+
+/** A move as written, readable whatever the book's chess font ("15.¤xb5" → "15.♘xb5"). */
+export function writtenLabel(written: string) {
+  return normalizeText(written).s.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A move as written in the book ("15.♘xb5!", "¤d7", "15...axb5"): its move number and side
+ * when written, and a way to play it from a position. Used for moves the book's lines
+ * couldn't be followed to, played from wherever the board is.
+ */
+export function readWritten(written: string) {
+  const { s } = normalizeText(written);
+  const m = new RegExp(TOKEN_RE).exec(s);
+  if (!m || !m[6]) return null;
+  const num = m[4] ? Number(m[4]) : 0;
+  const side: 'w' | 'b' | null = num ? (m[5] && m[5] !== '.' ? 'b' : 'w') : null;
+  const p = parseMove(m[6]);
+  const sign = m[0].endsWith('#') ? '#' : m[0].endsWith('+') ? '+' : '';
+  const play = (fen: string): { san: string; uci: string; fen: string } | null => {
+    const attempt = (san: string, lan: RegExpMatchArray | null) => {
+      try {
+        const c = new Chess(fen);
+        const mv = lan ? c.move({ from: lan[1], to: lan[2], promotion: lan[3]?.toLowerCase() || undefined }) : c.move(san, { strict: false });
+        return { piece: mv.piece.toUpperCase(), san: mv.san, uci: mv.from + mv.to + (mv.promotion ?? ''), fen: c.fen() };
+      } catch {
+        return null;
+      }
+    };
+    let found: NonNullable<ReturnType<typeof attempt>>[] = [];
+    if (p.slot === '') {
+      const r = attempt(p.rest, p.lan);
+      if (r) found = [r];
+    } else if (p.lan) {
+      const r = attempt('', p.lan);
+      if (r && r.piece !== 'P' && allowed(p.slot, true).includes(r.piece as Piece)) found = [r];
+    } else
+      for (const piece of p.slot === '?' ? PIECES : allowed(p.slot, true)) {
+        const r = attempt(piece + p.rest, null);
+        if (r) found.push(r);
+      }
+    // a check or mate sign settles it between pieces that could both move there
+    if (found.length > 1 && sign) found = found.filter((r) => r.san.endsWith(sign) || (sign === '+' && r.san.endsWith('#')));
+    if (found.length > 1) {
+      // the piece the symbol most likely means
+      const prior = PRIOR[p.slot] ?? {};
+      found.sort((a, b) => (prior[b.piece as Piece] ?? 0) - (prior[a.piece as Piece] ?? 0));
+      if ((prior[found[0].piece as Piece] ?? 0) === (prior[found[1].piece as Piece] ?? 0)) return null;
+    }
+    return found[0] ? { san: found[0].san, uci: found[0].uci, fen: found[0].fen } : null;
+  };
+  return { num, side, play };
 }
 
 /**

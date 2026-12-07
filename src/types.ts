@@ -118,6 +118,16 @@ export interface MoveLink {
   main?: boolean;
 }
 
+/** A move in the text the book's lines couldn't be followed to; tapping it plays it on the board. */
+export interface LooseMove {
+  id: string;
+  unit: number;
+  /** PDF: rects on the page (normalized) */
+  rects: Rect[];
+  /** Text as written in the book */
+  text: string;
+}
+
 export interface BoardMove {
   san: string;
   uci: string;

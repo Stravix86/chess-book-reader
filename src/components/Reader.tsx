@@ -3,8 +3,9 @@ import { useBack } from '../lib/back';
 import type { BookMeta, Diagram, MoveLink } from '../types';
 import * as db from '../lib/db';
 import { BookSession, needsReview } from '../lib/session';
-import { useBoard, linkToMove } from '../lib/useBoard';
-import { lineFrom, lineThrough } from '../lib/notation';
+import { useBoard, linkToMove, placeWritten } from '../lib/useBoard';
+import { tick } from '../lib/native';
+import { lineFrom, lineThrough, writtenLabel } from '../lib/notation';
 import { engine, formatEval } from '../lib/engine';
 import { useSettings } from '../lib/settings';
 import { BoardPanel } from './BoardPanel';
@@ -150,6 +151,29 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
       revealBoard();
     },
     [state.links, state.children, state.diagrams, board, revealBoard],
+  );
+
+  // a move the book's lines couldn't be followed to: play it from wherever the board is
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2600);
+    return () => clearTimeout(t);
+  }, [notice]);
+  const boardState = board.state;
+  const playLoose = useCallback(
+    (text: string) => {
+      const r = placeWritten(boardState, text);
+      if (!r) {
+        setNotice(`${writtenLabel(text)} can’t be played from the board’s position`);
+        return;
+      }
+      board.go(r.idx);
+      board.playLine([r.move]);
+      tick();
+      revealBoard();
+    },
+    [boardState, board, revealBoard],
   );
 
   const bookLines = useMemo(
@@ -413,6 +437,11 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
       </aside>
       {mobile && leftOpen && <div className="scrim" onClick={() => setLeftOpen(false)} />}
 
+      {notice && (
+        <div className="toast reader-toast" role="status">
+          {notice}
+        </div>
+      )}
       <main className="content">
         {state.status === 'loading' && (
           <div className="center-msg">
@@ -445,6 +474,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             onPosition={onPosition}
             onDiagram={openDiagram}
             onMove={openMove}
+            onLooseMove={playLoose}
           />
         )}
         {state.status === 'ready' && !isPdf && (
@@ -466,6 +496,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             onPosition={onPosition}
             onDiagram={openDiagram}
             onMove={openMove}
+            onLooseMove={playLoose}
           />
         )}
       </main>

@@ -1,4 +1,4 @@
-import type { BookMeta, Diagram, MoveLink, PageRecord, Rect, SquareDoubt, TextChunk } from '../types';
+import type { BookMeta, Diagram, LooseMove, MoveLink, PageRecord, Rect, SquareDoubt, TextChunk } from '../types';
 import { isBusy, quiet } from './quiet';
 import * as db from './db';
 import { openPdf, closePdf, outline as pdfOutline, pageSizes, pageText, type OutlineItem, type PDFDocumentProxy } from './pdf';
@@ -35,6 +35,8 @@ export interface SessionState {
   links: MoveLink[];
   children: Children;
   linksByUnit: Map<number, MoveLink[]>;
+  /** PDF: moves in the text that aren't linked to the book's lines, by page */
+  looseByUnit: Map<number, LooseMove[]>;
   /** EPUB: per chapter, hits as offsets into the chapter's text stream */
   epubHits: Map<number, TextHit[]>;
   scan: { done: number; total: number; complete: boolean };
@@ -156,6 +158,7 @@ export class BookSession {
       links: [],
       children: buildChildren([]),
       linksByUnit: new Map(),
+      looseByUnit: new Map(),
       epubHits: new Map(),
       scan: { done: 0, total: book.units, complete: false },
       scanErrors: [],
@@ -546,13 +549,14 @@ export class BookSession {
     for (const d of this.state.diagrams) if (d.source === 'image') diagramsByUnit.set(d.unit, [...(diagramsByUnit.get(d.unit) ?? []), d]);
     const fenDiagrams: Diagram[] = [];
     const epubHits = new Map<number, TextHit[]>();
+    const looseByUnit = new Map<number, LooseMove[]>();
     for (let u = 0; u < total; u++) {
       if (!this.records.has(u)) {
         if (this.state.pdf) break; // stop at the first gap: context must be read in order
         continue;
       }
       if (this.state.pdf) {
-        this.linkPdfPage(linker, u, diagramsByUnit.get(u) ?? [], fenDiagrams);
+        looseByUnit.set(u, this.linkPdfPage(linker, u, diagramsByUnit.get(u) ?? [], fenDiagrams));
       } else {
         const hits = await this.linkChapter(linker, u, diagramsByUnit.get(u) ?? [], fenDiagrams);
         epubHits.set(u, hits);
@@ -587,11 +591,13 @@ export class BookSession {
     const byUnit = new Map<number, MoveLink[]>();
     for (const l of links) byUnit.set(l.unit, [...(byUnit.get(l.unit) ?? []), l]);
     this.publishDiagrams(fenDiagrams);
-    this.set({ links, children: buildChildren(links), linksByUnit: byUnit, epubHits });
+    this.set({ links, children: buildChildren(links), linksByUnit: byUnit, looseByUnit, epubHits });
     void force;
   }
 
-  private linkPdfPage(linker: Linker, p: number, diagrams: Diagram[], fenOut: Diagram[]) {
+  /** Link a page's moves; returns the moves that couldn't be linked. */
+  private linkPdfPage(linker: Linker, p: number, diagrams: Diagram[], fenOut: Diagram[]): LooseMove[] {
+    const loose: LooseMove[] = [];
     const rec = this.records.get(p)!;
     // ignore text drawn inside diagrams (chess-font boards, coordinates)
     const inside = (c: TextChunk) =>
@@ -638,7 +644,9 @@ export class BookSession {
       for (const h of hits) {
         const rects = this.rectsFor(chunks, map, from + h.start, from + h.end);
         if (h.linkId !== undefined) linker.links[h.linkId].rects = rects;
-        else if (h.fen && rects.length) {
+        else if (h.loose) {
+          if (rects.length) loose.push({ id: `${p}-${from + h.start}`, unit: p, rects, text: text.slice(from + h.start, from + h.end) });
+        } else if (h.fen && rects.length) {
           const r = rects[0];
           const d: Diagram = {
             id: `f${p}-${fenN++}`, unit: p, bbox: r, fen: h.fen, detectedFen: h.fen, confidence: 1, sideGuessed: false,
@@ -655,6 +663,7 @@ export class BookSession {
       pos = ins.at;
     }
     runText(pos, text.length);
+    return loose;
   }
 
   private rectsFor(chunks: TextChunk[], map: { chunk: number; start: number }[], s: number, e: number): Rect[] {
