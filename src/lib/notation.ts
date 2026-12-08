@@ -179,10 +179,12 @@ function repairOcr(s0: string, at0: number[]) {
   // "t" after a square is a check sign
   r = subAt(r.s, r.at, /(?<=[a-h][1-8])t(?=[\s!?),;.:]|$)/g, () => '+');
   // move numbers broken up ("1 6 . .", "l 1 .", "10,", "4S.", "SO."): "." for White, "..." for Black
-  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2}) *((?:[.,•] *){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
+  // (the pieces may even sit on lines of their own: "12\n• . .\n♘a5", when Black's dots are there)
+  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2})[ \n]*((?:[.,•][ \n]*){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
     const digits = m[1].replace(/ /g, '').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/[Oo]/g, '0');
     if (!/^\d{1,3}$/.test(digits) || digits.startsWith('0')) return null;
     const dots = (m[2].match(/[.,•]/g) ?? []).length;
+    if (m[0].includes('\n') && dots < 2) return null;
     const out = digits + (dots >= 2 ? '...' : '.');
     return out === m[0] ? null : out;
   });
@@ -447,6 +449,12 @@ export class Linker {
   private lastLink = -1;
   /** The latest move that reached each position */
   private fenToLink = new Map<string, number>();
+  /**
+   * Positions of lines whose move numbers are a guess: from a diagram (numbered 1 by the
+   * scanner) with no number written before the first move. A numbered move further on may
+   * follow them whatever their number (the numbers are put right later: renumberLines).
+   */
+  private unnumbered = new Set<string>();
 
   /** The move this text reached `fen` with, if it was nearby (see NEAR_UNITS); else -1. */
   private nearLink(fen: string, unit: number) {
@@ -499,6 +507,7 @@ export class Linker {
     this.pending = null;
     this.nearby = [];
     this.fenToLink.clear();
+    this.unnumbered.clear();
   }
 
   /** The diagrams on a page about to be read (see `nearby`). */
@@ -796,6 +805,8 @@ export class Linker {
         if (main) known(this.mainKeys.get(k));
         known(this.keys.get(k));
         if (this.lastFen && fenSide(this.lastFen) === side && fenMoveNumber(this.lastFen) === num) known(this.lastFen);
+        // straight on from a line whose numbers were guessed
+        if (this.lastFen && fenSide(this.lastFen) === side && this.unnumbered.has(this.lastFen) && fenMoveNumber(this.lastFen) < num) known(this.lastFen);
         if (num === 1 && side === 'w') push(START_FEN);
         // back to an earlier line at this move (after a variation that went elsewhere)
         [...(this.hist.get(k) ?? [])].reverse().forEach(known);
@@ -841,6 +852,7 @@ export class Linker {
           });
           if (anchor) this.anchored.add(anchor);
           this.fenToLink.set(r.fen, id);
+          if ((fromDiagram && !num && fenMoveNumber(before) === 1) || (prev >= 0 && this.unnumbered.has(before))) this.unnumbered.add(r.fen);
           // the position it was played from is where alternatives to it start
           this.remember(before, !!main);
           this.remember(r.fen, !!main);
@@ -1107,6 +1119,64 @@ export function readWritten(written: string) {
  * A move written more than once (a variation mentions the main move) is kept once, as the
  * main line if any of its mentions is.
  */
+/** The move number written before a move ("25…♘a5" → 25, Black), if it has one. */
+function writtenNumber(text: string): { num: number; side: 'w' | 'b' } | null {
+  const { s } = normalizeText(text, true);
+  const m = new RegExp(TOKEN_RE).exec(s);
+  if (!m || !m[4]) return null;
+  return { num: Number(m[4]), side: m[5] && m[5] !== '.' ? 'b' : 'w' };
+}
+
+const shiftNumber = (fen: string, d: number) => {
+  const p = fen.split(' ');
+  p[5] = String(Math.max(1, Number(p[5] || 1) + d));
+  return p.join(' ');
+};
+
+/**
+ * Lines whose move numbers the text didn't give where they start: a diagram followed by
+ * "…♘a5" (no number) starts at move 1 until a numbered move ("26.♘c3") shows where the
+ * game is. Each line (the moves joined from one start) takes the numbers its written
+ * moves agree on; returns renumbered copies of the links (the others as they are) and
+ * the positions learned for the diagrams the lines start from.
+ */
+export function renumberLines(links: MoveLink[]): { links: MoveLink[]; diagramFens: Map<string, string> } {
+  const rootOf = new Int32Array(links.length);
+  const votes = new Map<number, Map<number, number>>();
+  for (const l of links) {
+    const r = l.prev >= 0 && l.prev < l.id ? rootOf[l.prev] : l.id;
+    rootOf[l.id] = r;
+    if (!l.text) continue;
+    const w = writtenNumber(l.text);
+    if (!w || w.side !== fenSide(l.fenBefore)) continue;
+    const d = w.num - fenMoveNumber(l.fenBefore);
+    const v = votes.get(r) ?? new Map<number, number>();
+    v.set(d, (v.get(d) ?? 0) + 1);
+    votes.set(r, v);
+  }
+  const shift = new Map<number, number>();
+  for (const [r, v] of votes) {
+    let best = 0;
+    let n = 0;
+    let all = 0;
+    for (const [d, c] of v) {
+      all += c;
+      if (c > n) [best, n] = [d, c];
+    }
+    if (best !== 0 && n * 2 > all) shift.set(r, best);
+  }
+  const diagramFens = new Map<string, string>();
+  if (!shift.size) return { links, diagramFens };
+  const out = links.map((l) => {
+    const d = shift.get(rootOf[l.id]);
+    if (!d) return l;
+    const c = { ...l, fenBefore: shiftNumber(l.fenBefore, d), fenAfter: shiftNumber(l.fenAfter, d) };
+    if (l.prev < 0 && l.anchor && !diagramFens.has(l.anchor)) diagramFens.set(l.anchor, c.fenBefore);
+    return c;
+  });
+  return { links: out, diagramFens };
+}
+
 export function buildChildren(links: MoveLink[]) {
   const byPrev = new Map<number, number[]>();
   /** moves that start a line (from a diagram, or a position the text sets up), in reading order */
@@ -1118,7 +1188,9 @@ export function buildChildren(links: MoveLink[]) {
   for (const l of links) {
     const at = l.prev >= 0 ? `p${canon[l.prev]}` : `r${l.fenBefore}|${l.anchor ?? 'u' + l.unit}`;
     const key = `${at}|${l.san}`;
-    const first = firstOf.get(key);
+    let first = firstOf.get(key);
+    // (a copy pages later is in another passage: the moves after it are its own)
+    if (first !== undefined && Math.abs(l.unit - links[first].unit) > NEAR_UNITS) first = undefined;
     canon[l.id] = first ?? l.id;
     if (first === undefined) firstOf.set(key, l.id);
     else if (l.main && !links[first].main) links[first].main = true;
