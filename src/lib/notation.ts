@@ -9,7 +9,7 @@
  * anchors: moves that follow a diagram are tried from the diagram's position.
  */
 import { Chess, type Move } from 'chess.js';
-import type { Diagram, MoveLink } from '../types';
+import type { Diagram, MoveLink, SquareDoubt } from '../types';
 import { START_FEN, fenMoveNumber, fenSide, withSideAndNumber } from './chess';
 
 type Piece = 'K' | 'Q' | 'R' | 'B' | 'N';
@@ -104,10 +104,11 @@ export const UNKNOWN_PIECE = '¿';
 /** The figurine an OCR misreading stands for, or null when it isn't one. */
 function ocrPiece(j: string): string | null {
   if (j.includes('\uFFFD')) return j.length === 1 ? UNKNOWN_PIECE : null;
-  if (/[WVM¥Y]/.test(j)) return '♕';
+  if (/[WVM¥Y]|^P°$/.test(j)) return '♕';
   if (/[>@©<]/.test(j) || /^['\\]i?t/.test(j) || /;t/.test(j)) return '♔';
-  if (/[E!"=§]|:g|^l3$/.test(j)) return '♖';
-  if (/^(?:i|i\.|\.?\.i|J\.)$/.test(j)) return '♗';
+  if (/[E!"=§]|:g|^l3$|^:S$|^:?B:$/.test(j)) return '♖';
+  if (j === ":1'1") return UNKNOWN_PIECE;
+  if (/^(?:i|il?\.|\.?\.i|i?J\.)$/.test(j)) return '♗';
   if (/^[tlLCiIJDbZG:'&]{2,4}$/.test(j)) return '♘';
   if (j === 't' || j === 'l' || j === 'm' || j === 'A') return UNKNOWN_PIECE;
   return null;
@@ -147,13 +148,16 @@ const RANK_FIX: Record<string, string> = { S: '5', s: '5', l: '1', I: '1' };
 function repairOcr(s0: string, at0: number[]) {
   let r = { s: s0, at: at0 };
   const BEFORE = String.raw`(?<=^|[\s(.,;:\d])`;
-  const SQUARE = String.raw`[a-h1-8]?x?[a-h][1-8lIsS]`;
+  // a square, its rank perhaps split off ("Ei:d l" is ♖d1)
+  const SQUARE = String.raw`(?:[a-h1-8]?x?[a-h][1-8lIsS]|[a-h1-8]?x?[a-h] [1-8lI](?![A-Za-z0-9]))`;
   // a rook read as "g" before its square ("10,gel" is 10.Re1)
   r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`g(?=[a-h] ?[1-8lIsS](?:[\s!?+t),;.:]|$))`, 'g'), () => '♖');
+  // a rook read as "E1" ("28.E1e8#", "E1xe l")
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`E1(?=x?[a-h] ?[1-8lIsS](?:[\s!?+t#),;.:]|$))`, 'g'), () => '♖');
   // a queen read as "'1Mf", "\Wi'", "Vff", "W/" (it may swallow an f that isn't a file)
-  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(?:['"\\]{0,2}1?['"\\]?[MWV¥Y][*i'/\\!r]{0,2}f{0,2})(x?)(?=` + SQUARE + ')', 'g'), (m) => '♕' + m[1]);
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(?:['"\\]{0,2}1?['"\\]?[MWV¥Y][*i'/\\!rf]{0,3})(x?)(?=` + SQUARE + ')', 'g'), (m) => '♕' + m[1]);
   // figurine misreadings glued to a move ("tllf6", "lllxf7", "Elaf8", "i.c4", "l3xh7", "\uFFFDxd5")
-  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(l3|r;ti|<;t|['"\\]?i?!?\.>|(?<!\d ?)\.?\.i|i\.|[^\s\da-h.,;()]{1,5}?)(x?)(?=` + SQUARE + ')', 'g'), (m) => {
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(l3|r;ti|<;t|['"\\]?i?!?\.>|(?<!\d\s*)\.?\.i|il?\.|iJ\.|J\.|:g|Ei'\.|:1'1|P°|[^\s\da-h.,;()]{1,5}?)(x?)(?=` + SQUARE + ')', 'g'), (m) => {
     const p = ocrPiece(m[1]);
     return p ? p + m[2] : null;
   });
@@ -163,16 +167,22 @@ function repairOcr(s0: string, at0: number[]) {
     return p && (p !== '♘' || SPACED_KNIGHT.test(m[1])) ? p : null;
   });
   // squares after a piece or capture: "xfS" is xf5, "Whl" and "gd l" are on the first rank
-  r = subAt(r.s, r.at, /(?<=[♔♕♖♗♘¿x][a-h1-8]?)([a-h]) ?([SslI])(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + RANK_FIX[m[2]]);
+  r = subAt(r.s, r.at, /(?<=[♔♕♖♗♘¿x][a-h1-8]?)([a-h])(?: ?([SslI])| ([1-8]))(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + (m[3] ?? RANK_FIX[m[2]]));
   // a pawn move right after its number ("15.aS")
   r = subAt(r.s, r.at, /(?<=\d ?\.(?:\.\.)? ?)([a-h])([SslI])(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + RANK_FIX[m[2]]);
+  // a pawn move with its 5 read as S, anywhere ("1.d4 dS 2.c4"): no English word looks like that
+  r = subAt(r.s, r.at, /(?<=^|[\s(.,;:])([a-h])S(?=[\s!?+t),;.:]|$)/g, (m) => m[1] + '5');
+  // smudge left in front of a figurine (":♖f6", "'.♕c2", "°1♕h6", "Y;♕")
+  r = subAt(r.s, r.at, /(?<=^|[\s(.\d])(?:[:'°;][:'°;.1]{0,2}|Y;|l':|tt:|s\.)(?=[♔♕♖♗♘])/g, () => '');
+  // a stray "1" before a figurine ("38.1♖xe7+", "1♖hd8")
+  r = subAt(r.s, r.at, /(?<=^|[\s.(])[1lI](?=[♔♕♖♗♘]x?[a-h]?[1-8]?[a-h][1-8])/g, () => '');
   // "t" after a square is a check sign
   r = subAt(r.s, r.at, /(?<=[a-h][1-8])t(?=[\s!?),;.:]|$)/g, () => '+');
   // move numbers broken up ("1 6 . .", "l 1 .", "10,", "4S.", "SO."): "." for White, "..." for Black
-  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2}) ?((?:[.,] ?){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
+  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2}) *((?:[.,•] *){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
     const digits = m[1].replace(/ /g, '').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/[Oo]/g, '0');
     if (!/^\d{1,3}$/.test(digits) || digits.startsWith('0')) return null;
-    const dots = (m[2].match(/[.,]/g) ?? []).length;
+    const dots = (m[2].match(/[.,•]/g) ?? []).length;
     const out = digits + (dots >= 2 ? '...' : '.');
     return out === m[0] ? null : out;
   });
@@ -242,6 +252,12 @@ interface Snapshot {
 
 /** How many earlier positions to remember per "move N, side S" (to return to after a variation). */
 const HISTORY = 6;
+/**
+ * How far back (in pages) a move may continue a line from: text that reaches a position
+ * already reached long before (a common opening position, say) is a new game, not more
+ * of the old one.
+ */
+const NEAR_UNITS = 3;
 
 function keyOf(fen: string) {
   return `${fenMoveNumber(fen)} ${fenSide(fen)}`;
@@ -260,6 +276,57 @@ export function squareDiff(a: string, b: string) {
   let n = 0;
   for (let i = 0; i < 64; i++) if (A[i] !== B[i]) n++;
   return n;
+}
+
+/** Every move from a position and the position after it (the last few hundred asked kept). */
+const nextCache = new Map<string, { mv: Move; f1: string }[] | null>();
+function nextPositions(fen: string) {
+  let out = nextCache.get(fen);
+  if (out !== undefined) return out;
+  try {
+    const c = new Chess(fen);
+    out = c.moves({ verbose: true }).map((mv) => {
+      c.move(mv);
+      const f1 = c.fen();
+      c.undo();
+      return { mv, f1 };
+    });
+  } catch {
+    out = null;
+  }
+  if (nextCache.size > 300) nextCache.clear();
+  nextCache.set(fen, out);
+  return out;
+}
+
+/**
+ * Other readings of a scanned diagram, from the scanner's second guesses for the squares
+ * it was least sure of: each one alone, then pairs of them. Most likely first.
+ */
+function rereadings(fen: string, doubts: SquareDoubt[]): string[] {
+  const [placement, ...rest] = fen.split(' ');
+  const grid = placement.split('/').map((r) => [...r.replace(/\d/g, (n) => '.'.repeat(Number(n)))]);
+  if (grid.length !== 8 || grid.some((r) => r.length !== 8)) return [];
+  const at = (sq: string) => [8 - Number(sq[1]), sq.charCodeAt(0) - 97] as const;
+  const ds = [...doubts].sort((a, b) => a.confidence - b.confidence).slice(0, 4);
+  const edits: { sq: string; to: string }[][] = [];
+  for (const d of ds) for (const a of d.alternatives.slice(0, 2)) edits.push([{ sq: d.sq, to: a }]);
+  for (let i = 0; i < Math.min(3, ds.length); i++)
+    for (let j = i + 1; j < Math.min(3, ds.length); j++)
+      for (const a of ds[i].alternatives.slice(0, 2)) for (const b of ds[j].alternatives.slice(0, 2)) edits.push([{ sq: ds[i].sq, to: a }, { sq: ds[j].sq, to: b }]);
+  const out: string[] = [];
+  for (const e of edits) {
+    const g = grid.map((r) => [...r]);
+    for (const { sq, to } of e) {
+      const [r, c] = at(sq);
+      if (r < 0 || r > 7 || c < 0 || c > 7) continue;
+      g[r][c] = to || '.';
+    }
+    const p = g.map((r) => r.join('').replace(/\.+/g, (m) => String(m.length))).join('/');
+    const f = [p, ...rest].join(' ');
+    if (p !== placement && !out.includes(f)) out.push(f);
+  }
+  return out;
 }
 
 /**
@@ -378,14 +445,26 @@ export class Linker {
   private stack: Snapshot[] = [];
   private lastFen: string | null = null;
   private lastLink = -1;
+  /** The latest move that reached each position */
   private fenToLink = new Map<string, number>();
+
+  /** The move this text reached `fen` with, if it was nearby (see NEAR_UNITS); else -1. */
+  private nearLink(fen: string, unit: number) {
+    const id = this.fenToLink.get(fen);
+    if (id === undefined) return -1;
+    if (unit < 0) return id; // reading ahead in a scratch copy
+    const u = this.links[id].unit;
+    return unit >= u && unit - u <= NEAR_UNITS ? id : -1;
+  }
   private fenAnchor = new Map<string, string>();
-  private pending: { id: string; fen: string; guessed: boolean } | null = null;
+  private pending: { id: string; fen: string; guessed: boolean; doubts?: SquareDoubt[] } | null = null;
+  /** Diagrams whose other readings have been tried against the moves after them */
+  private reread = new Set<string>();
   /**
    * Diagrams on this page and the one before, for moves that fit nowhere else: a diagram set
    * beside its text is read after the moves that start from it.
    */
-  private nearby: { id: string; fen: string; guessed: boolean; unit: number }[] = [];
+  private nearby: { id: string; fen: string; guessed: boolean; unit: number; doubts?: SquareDoubt[] }[] = [];
   /** Diagrams already read (most recent last) and those a move was found from out of order */
   private passed: string[] = [];
   private used = new Set<string>();
@@ -419,17 +498,18 @@ export class Linker {
     this.lastLink = -1;
     this.pending = null;
     this.nearby = [];
+    this.fenToLink.clear();
   }
 
   /** The diagrams on a page about to be read (see `nearby`). */
-  pageDiagrams(unit: number, ds: Pick<Diagram, 'id' | 'fen' | 'sideGuessed'>[]) {
+  pageDiagrams(unit: number, ds: (Pick<Diagram, 'id' | 'fen' | 'sideGuessed'> & Partial<Pick<Diagram, 'doubts' | 'edited'>>)[]) {
     this.nearby = [
       ...this.nearby.filter((d) => d.unit >= unit - 1 && d.unit < unit),
-      ...ds.map((d) => ({ id: d.id, fen: d.fen, guessed: d.sideGuessed, unit })),
+      ...ds.map((d) => ({ id: d.id, fen: d.fen, guessed: d.sideGuessed, unit, doubts: d.edited ? undefined : d.doubts })),
     ];
   }
 
-  diagram(d: Pick<Diagram, 'id' | 'fen' | 'sideGuessed'> & Partial<Pick<Diagram, 'source' | 'edited'>>) {
+  diagram(d: Pick<Diagram, 'id' | 'fen' | 'sideGuessed'> & Partial<Pick<Diagram, 'source' | 'edited' | 'doubts'>>) {
     this.passed = [...this.passed.filter((x) => x !== d.id), d.id].slice(-12);
     // its moves were already found (it sits beside them): reading on is not starting from it
     if (this.used.has(d.id)) return;
@@ -456,8 +536,8 @@ export class Linker {
       this.diagramFens.set(d.id, fen);
       this.corrected.add(d.id);
     } else this.epoch++; // a new game or puzzle
-    this.fenAnchor.set(fen, this.fenAnchor.get(fen) ?? d.id);
-    this.pending = { id: d.id, fen, guessed: d.sideGuessed };
+    this.fenAnchor.set(fen, d.id);
+    this.pending = { id: d.id, fen, guessed: d.sideGuessed, doubts: d.source === 'image' && !d.edited && fen === d.fen ? d.doubts : undefined };
     this.seenSinceMove = 0;
   }
 
@@ -739,14 +819,14 @@ export class Linker {
           if (!r) continue;
           if (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#'))) continue;
           const id = this.links.length;
-          const fromDiagram = pend && placementOf(before) === placementOf(pend.fen) && !this.fenToLink.has(before);
+          const prev = this.nearLink(before, unit);
+          const fromDiagram = pend && placementOf(before) === placementOf(pend.fen) && prev < 0;
           if (fromDiagram && before !== pend!.fen) {
             // learned the diagram's side to move / move number from the text
             if (!this.diagramFens.has(pend!.id)) this.diagramFens.set(pend!.id, before);
             this.fenAnchor.set(before, pend!.id);
           }
-          const prev = this.fenToLink.get(before) ?? -1;
-          const anchor = prev >= 0 ? this.links[prev].anchor : this.fenAnchor.get(before) ?? (fromDiagram ? pend!.id : undefined);
+          const anchor = prev >= 0 ? this.links[prev].anchor : fromDiagram ? pend!.id : this.fenAnchor.get(before);
           this.links.push({
             id,
             unit,
@@ -760,7 +840,7 @@ export class Linker {
             ...(main !== undefined ? { main } : {}),
           });
           if (anchor) this.anchored.add(anchor);
-          if (!this.fenToLink.has(r.fen)) this.fenToLink.set(r.fen, id);
+          this.fenToLink.set(r.fen, id);
           // the position it was played from is where alternatives to it start
           this.remember(before, !!main);
           this.remember(r.fen, !!main);
@@ -810,9 +890,52 @@ export class Linker {
           }
         }
       }
+      if (!done && num && this.depth === 0) {
+        // The first numbered move after a diagram doesn't fit it, nor anything else: the
+        // scanner may have misread a square it wasn't sure of. Try its other readings of
+        // those squares, and keep one under which the book's moves play out.
+        const d = this.pending ?? this.nearby.find((x) => x.doubts && !this.reread.has(x.id) && !this.anchored.has(x.id));
+        if (d?.doubts && !this.reread.has(d.id)) {
+          this.reread.add(d.id);
+          for (const v of rereadings(d.fen, d.doubts)) {
+            pend = { ...d, fen: v };
+            if (tryFrom(diagramCands().filter(confirmed))) {
+              const l = this.links[this.links.length - 1];
+              if (!this.diagramFens.has(d.id)) this.diagramFens.set(d.id, l.fenBefore);
+              this.corrected.add(d.id);
+              if (!l.anchor) l.anchor = d.id;
+              this.anchored.add(d.id);
+              done = true;
+              break;
+            }
+          }
+        }
+      }
       if (!done && late.length && this.depth === 0) {
         pend = null;
         done = tryFrom(late.filter((f) => !cands.includes(f) && confirmed(f)));
+      }
+      if (!done && this.depth === 0 && unit >= 0) {
+        pend = null;
+        done = this.bridge(parsed, num || null, side, sign, s, m.index, lastEnd, ahead, unit, tryFrom);
+      }
+      if (!done && num && this.depth === 0 && unit >= 0) {
+        // A short side line in the notes ("41.♘xg5+?"), from a position of this game a little
+        // earlier: when exactly one position at that move, reached on this page or the one
+        // before, allows the move, it is that one.
+        const k = `${num} ${side}`;
+        const near = [...(this.hist.get(k) ?? [])].filter((f) => {
+          const id = this.fenToLink.get(f);
+          return id !== undefined && unit - this.links[id].unit <= 1 && unit >= this.links[id].unit;
+        });
+        const fits = near.filter((f) => {
+          const r = this.resolve(f, parsed, false, ahead);
+          return !!r && (!sign || r.m.san.endsWith(sign) || (sign === '+' && r.m.san.endsWith('#')));
+        });
+        if (fits.length === 1) {
+          pend = null;
+          done = tryFrom(fits);
+        }
       }
       const tokenEnd = m.index + m[0].length;
       if (!done) {
@@ -829,6 +952,88 @@ export class Linker {
     }
     this.seenSinceMove++;
     return hits;
+  }
+
+  /**
+   * One move of a game the text couldn't read (an OCR smudge: "33J'.:\uFFFDel"): when the
+   * moves resume just after it, the missing move is the one legal move after which they
+   * play out. It is added to the line (with no place in the text), so the game goes on.
+   */
+  private bridge(
+    parsed: Parsed,
+    num: number | null,
+    side: 'w' | 'b' | null,
+    sign: string,
+    s: string,
+    at: number,
+    lastEnd: number,
+    ahead: string,
+    unit: number,
+    tryFrom: (cands: string[]) => boolean,
+  ): boolean {
+    const lf = this.lastFen;
+    const prev = this.links[this.lastLink];
+    if (!lf || !prev || prev.fenAfter !== lf) return false;
+    // the move must be the one two half-moves on from the last one read
+    if (num !== null ? num !== fenMoveNumber(lf) + 1 || side !== fenSide(lf) : false) return false;
+    // ... and come soon after it, with nothing like prose between
+    const from = lastEnd >= 0 ? lastEnd : -1;
+    if (from < 0) return false;
+    const gap = s.slice(from, at);
+    if (gap.length > (num !== null ? 40 : 24) || /[A-Za-z]{4,}/.test(gap) || /[()]/.test(gap)) return false;
+    // something must be there that could have been a move (not just a gap in the moves)
+    if (gap.replace(/[\s.,;:!?+#=\d]/g, '').length < 2) return false;
+    const after = nextPositions(lf);
+    if (!after) return false;
+    // what the smudge still shows of its square ("el" is e1)
+    const shown = new Set([...gap.matchAll(/([a-h]) ?([1-8lISs])/g)].map((g) => g[1] + (RANK_FIX[g[2]] ?? g[2])));
+    // (with no square left to go by, too many moves could have been it)
+    if (!shown.size) return false;
+    const opts: { mv: Move; f1: string; r: NonNullable<ReturnType<Linker['resolve']>> }[] = [];
+    for (const { mv, f1 } of after) {
+      if (!shown.has(mv.to)) continue;
+      const r = this.resolve(f1, parsed, false, ahead);
+      if (!r || (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#')))) continue;
+      opts.push({ mv, f1, r });
+    }
+    // too many ways for the moves after it to be checked cheaply: leave it
+    if (!opts.length || opts.length > 6) return false;
+    const found: { mv: Move; f1: string; n: number }[] = [];
+    for (const { mv, f1, r } of opts) {
+      // how many of the moves after it play out from there
+      const f = this.fork(r.fen);
+      f.text(ahead, -1, true);
+      const reach = new Set([r.fen]);
+      let n = 0;
+      for (const l of f.links)
+        if (reach.has(l.fenBefore)) {
+          n++;
+          reach.add(l.fenAfter);
+        }
+      found.push({ mv, f1, n });
+    }
+    if (!found.length) return false;
+    found.sort((a, b) => b.n - a.n);
+    const [best, next] = found;
+    if (!(best.n >= 2 || (found.length === 1 && best.n >= 1)) || (next && next.n >= best.n)) return false;
+    const id = this.links.length;
+    this.links.push({
+      id,
+      unit,
+      text: '',
+      san: best.mv.san,
+      uci: best.mv.from + best.mv.to + (best.mv.promotion ?? ''),
+      fenBefore: lf,
+      fenAfter: best.f1,
+      prev: prev.id,
+      anchor: prev.anchor,
+      ...(prev.main !== undefined ? { main: prev.main } : {}),
+    });
+    this.fenToLink.set(best.f1, id);
+    this.remember(best.f1, !!prev.main);
+    if (tryFrom([best.f1])) return true;
+    this.links.pop();
+    return false;
   }
 
   private fenFromText(t: string): string | null {
@@ -904,34 +1109,59 @@ export function readWritten(written: string) {
  */
 export function buildChildren(links: MoveLink[]) {
   const byPrev = new Map<number, number[]>();
+  /** moves that start a line (from a diagram, or a position the text sets up), in reading order */
   const roots = new Map<string, number[]>();
-  const add = (a: number[], l: MoveLink) => {
-    const same = a.find((i) => links[i].san === l.san);
-    if (same === undefined) a.push(l.id);
-    else if (l.main && !links[same].main) links[same].main = true;
-  };
+  // the same move written again (in the notes, say) is the same move: its moves follow on
+  // from the first copy, and the first copy's from it
+  const canon: number[] = [];
+  const firstOf = new Map<string, number>();
   for (const l of links) {
+    const at = l.prev >= 0 ? `p${canon[l.prev]}` : `r${l.fenBefore}|${l.anchor ?? 'u' + l.unit}`;
+    const key = `${at}|${l.san}`;
+    const first = firstOf.get(key);
+    canon[l.id] = first ?? l.id;
+    if (first === undefined) firstOf.set(key, l.id);
+    else if (l.main && !links[first].main) links[first].main = true;
     if (l.prev >= 0) {
-      const a = byPrev.get(l.prev) ?? [];
-      add(a, l);
-      byPrev.set(l.prev, a);
+      const p = canon[l.prev];
+      const a = byPrev.get(p) ?? [];
+      if (first === undefined) a.push(l.id);
+      byPrev.set(p, a);
     } else {
       const a = roots.get(l.fenBefore) ?? [];
-      add(a, l);
+      a.push(l.id);
       roots.set(l.fenBefore, a);
     }
   }
-  const mainFirst = (a: number[]) => a.sort((x, y) => Number(!!links[y].main) - Number(!!links[x].main));
-  byPrev.forEach(mainFirst);
-  roots.forEach(mainFirst);
+  byPrev.forEach(mainFirst(links));
+  // every copy of a move has the same moves after it
+  for (const l of links) if (canon[l.id] !== l.id && byPrev.has(canon[l.id])) byPrev.set(l.id, byPrev.get(canon[l.id])!);
   return { byPrev, roots };
+}
+
+const mainFirst = (links: MoveLink[]) => (a: number[]) => a.sort((x, y) => Number(!!links[y].main) - Number(!!links[x].main) || x - y);
+
+/** Whether two moves are written in the same passage of the book (and so may be alternatives). */
+function samePassage(a: MoveLink, b: MoveLink) {
+  if (a.anchor || b.anchor) return a.anchor === b.anchor && Math.abs(a.unit - b.unit) <= NEAR_UNITS;
+  return Math.abs(a.unit - b.unit) <= 1;
 }
 
 /** The book's other moves from the position before this one (the alternatives to it), main line first. */
 export function siblingsOf(links: MoveLink[], children: Children, linkId: number): number[] {
   const l = links[linkId];
-  const a = l.prev >= 0 ? children.byPrev.get(l.prev) : children.roots.get(l.fenBefore);
-  return a ?? [linkId];
+  if (l.prev >= 0) return children.byPrev.get(l.prev) ?? [linkId];
+  // a line's first move: alternatives are the other first moves from here in the same passage
+  const out: number[] = [];
+  for (const id of children.roots.get(l.fenBefore) ?? []) {
+    const o = links[id];
+    if (id !== linkId && (!samePassage(l, o) || o.san === l.san)) continue;
+    const same = out.findIndex((x) => links[x].san === o.san);
+    if (same < 0) out.push(id);
+    else if (id === linkId) out[same] = id;
+  }
+  if (!out.includes(linkId)) out.push(linkId);
+  return mainFirst(links)(out);
 }
 
 export type Children = ReturnType<typeof buildChildren>;
@@ -958,12 +1188,27 @@ export function lineThrough(links: MoveLink[], children: Children, linkId: numbe
   return { start: back[0].fenBefore, moves: [...back, ...fwd], index: back.length };
 }
 
-/** Main line the book plays from a given position (e.g. right after a diagram). */
-export function lineFrom(links: MoveLink[], children: Children, fen: string) {
-  const first = children.roots.get(fen)?.[0] ?? findByFenBefore(links, fen);
+/**
+ * The line the book plays from a position: from a diagram, the moves written after that
+ * diagram (never a game elsewhere in the book that happens to reach the same position).
+ */
+export function lineFrom(links: MoveLink[], children: Children, fen: string, from?: { diagramId?: string; unit: number }) {
+  let first: number | undefined;
+  if (from) {
+    // moves the text plays from this diagram; else the first ones played from its position
+    // on its page or soon after
+    // (the same position and side to move: the diagram's move number may be a guess)
+    const pos = (f: string) => f.split(' ').slice(0, 2).join(' ');
+    const want = pos(fen);
+    const cands = links.filter((l) => pos(l.fenBefore) === want);
+    first =
+      cands.find((l) => from.diagramId && l.anchor === from.diagramId && l.prev < 0)?.id ??
+      cands.find((l) => from.diagramId && l.anchor === from.diagramId)?.id ??
+      cands.find((l) => l.unit >= from.unit && l.unit - from.unit <= 1)?.id;
+  } else first = children.roots.get(fen)?.[0] ?? findByFenBefore(links, fen);
   if (first === undefined) return [];
   const moves = lineThrough(links, children, first).moves;
-  const i = moves.findIndex((m) => m.fenBefore === fen);
+  const i = moves.findIndex((m) => m.id === first);
   return i >= 0 ? moves.slice(i) : [];
 }
 
