@@ -5,32 +5,46 @@ import { START_FEN, fenMoveNumber, fenSide } from './chess';
 import { readWritten } from './notation';
 
 export interface BoardState {
+  /** The line the board follows: the book's, or the user's own moves (see `own`) */
   line: BoardLine;
   idx: number;
   source: BoardSource;
   /** The book's line, kept so the reader can return to it after exploring */
   bookLine: BoardLine | null;
-  /** Index where the user's exploration left the book line */
+  /** Where the board's line leaves the book's (set while following the user's own moves) */
   divergedAt: number | null;
+  /**
+   * The user's own moves, as a branch off the book's line at move `at`: kept when the board
+   * goes back to the book, so both can be stepped through (and the book's line stays whole).
+   */
+  own: { at: number; line: BoardLine } | null;
   orientation: 'white' | 'black';
 }
 
 type Action =
   | { t: 'load'; line: BoardLine; idx: number; source: BoardSource; orientation?: 'white' | 'black' }
+  | { t: 'restore'; book: BoardLine; own: { at: number; line: BoardLine } | null; onOwn: boolean; idx: number; source: BoardSource; orientation: 'white' | 'black' }
   | { t: 'go'; idx: number }
+  | { t: 'goBook'; idx: number }
+  | { t: 'goOwn'; idx: number }
   | { t: 'play'; move: BoardMove }
   | { t: 'playLine'; moves: BoardMove[] }
   | { t: 'backToBook' }
+  | { t: 'dropOwn' }
   | { t: 'flip' };
 
+const EMPTY: BoardLine = { start: START_FEN, moves: [] };
 const initial: BoardState = {
-  line: { start: START_FEN, moves: [] },
+  line: EMPTY,
   idx: 0,
   source: { kind: 'free' },
-  bookLine: null,
+  bookLine: EMPTY,
   divergedAt: null,
+  own: null,
   orientation: 'white',
 };
+
+const clamp = (i: number, l: BoardLine) => Math.max(0, Math.min(l.moves.length, i));
 
 function reducer(s: BoardState, a: Action): BoardState {
   switch (a.t) {
@@ -41,20 +55,47 @@ function reducer(s: BoardState, a: Action): BoardState {
         source: a.source,
         bookLine: a.line,
         divergedAt: null,
+        own: null,
         orientation: a.orientation ?? s.orientation,
       };
-    case 'go':
-      return { ...s, idx: Math.max(0, Math.min(s.line.moves.length, a.idx)) };
-    case 'play': {
-      const next = s.line.moves[s.idx];
-      if (next && next.uci === a.move.uci) return { ...s, idx: s.idx + 1 };
-      const moves = [...s.line.moves.slice(0, s.idx), a.move];
+    case 'restore': {
+      const onOwn = a.onOwn && !!a.own;
+      const line = onOwn ? a.own!.line : a.book;
       return {
-        ...s,
-        line: { start: s.line.start, moves },
-        idx: s.idx + 1,
-        divergedAt: s.divergedAt === null ? s.idx : Math.min(s.divergedAt, s.idx),
+        line,
+        idx: clamp(a.idx, line),
+        source: a.source,
+        bookLine: a.book,
+        divergedAt: onOwn ? a.own!.at : null,
+        own: a.own,
+        orientation: a.orientation,
       };
+    }
+    case 'go':
+      return { ...s, idx: clamp(a.idx, s.line) };
+    case 'goBook':
+      if (!s.bookLine) return s;
+      return { ...s, line: s.bookLine, idx: clamp(a.idx, s.bookLine), divergedAt: null };
+    case 'goOwn':
+      if (!s.own) return s;
+      return { ...s, line: s.own.line, idx: clamp(a.idx, s.own.line), divergedAt: s.own.at };
+    case 'play': {
+      const book = s.bookLine ?? EMPTY;
+      // before the branch point the two lines are the same: play as if on the book's
+      const onOwn = s.divergedAt !== null && s.own !== null && s.idx > s.own.at;
+      if (onOwn) {
+        const next = s.line.moves[s.idx];
+        if (next && next.uci === a.move.uci) return { ...s, idx: s.idx + 1 };
+        const line = { start: s.line.start, moves: [...s.line.moves.slice(0, s.idx), a.move] };
+        return { ...s, line, idx: s.idx + 1, own: { at: s.own!.at, line } };
+      }
+      const next = book.moves[s.idx];
+      if (next && next.uci === a.move.uci) return { ...s, line: book, idx: s.idx + 1, divergedAt: null };
+      // back into the user's own branch where it starts
+      if (s.own && s.own.at === s.idx && s.own.line.moves[s.idx]?.uci === a.move.uci)
+        return { ...s, line: s.own.line, idx: s.idx + 1, divergedAt: s.own.at };
+      const line = { start: book.start, moves: [...book.moves.slice(0, s.idx), a.move] };
+      return { ...s, line, idx: s.idx + 1, divergedAt: s.idx, own: { at: s.idx, line } };
     }
     case 'playLine': {
       let st = s;
@@ -63,7 +104,15 @@ function reducer(s: BoardState, a: Action): BoardState {
     }
     case 'backToBook':
       if (!s.bookLine) return s;
-      return { ...s, line: s.bookLine, idx: Math.min(s.divergedAt ?? s.idx, s.bookLine.moves.length), divergedAt: null };
+      return { ...s, line: s.bookLine, idx: clamp(s.divergedAt ?? s.idx, s.bookLine), divergedAt: null };
+    case 'dropOwn': {
+      if (!s.own) return s;
+      const at = s.own.at;
+      const book = s.bookLine ?? EMPTY;
+      return s.divergedAt !== null
+        ? { ...s, own: null, line: book, idx: clamp(Math.min(s.idx, at), book), divergedAt: null }
+        : { ...s, own: null };
+    }
     case 'flip':
       return { ...s, orientation: s.orientation === 'white' ? 'black' : 'white' };
   }
@@ -117,9 +166,17 @@ export function useBoard() {
     () => ({
       load: (line: BoardLine, idx: number, source: BoardSource, orientation?: 'white' | 'black') =>
         dispatch({ t: 'load', line, idx, source, orientation }),
+      /** Put back a board saved with a bookmark */
+      restore: (a: Omit<Extract<Action, { t: 'restore' }>, 't'>) => dispatch({ t: 'restore', ...a }),
       go: (idx: number) => dispatch({ t: 'go', idx }),
+      /** Step to a move of the book's line */
+      goBook: (idx: number) => dispatch({ t: 'goBook', idx }),
+      /** Step to a move of the user's own branch */
+      goOwn: (idx: number) => dispatch({ t: 'goOwn', idx }),
       playLine: (moves: BoardMove[]) => dispatch({ t: 'playLine', moves }),
       backToBook: () => dispatch({ t: 'backToBook' }),
+      /** Forget the user's own moves */
+      dropOwn: () => dispatch({ t: 'dropOwn' }),
       flip: () => dispatch({ t: 'flip' }),
     }),
     [],

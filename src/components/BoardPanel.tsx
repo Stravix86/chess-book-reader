@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBack } from '../lib/back';
 import { tick } from '../lib/native';
 import type { Square } from 'chess.js';
@@ -15,8 +15,10 @@ import { setSettings, useSettings } from '../lib/settings';
 import { busy } from '../lib/quiet';
 import { fenMoveNumber, fenSide, positionProblems, safeChess } from '../lib/chess';
 import {
-  IconBack, IconCheck, IconCopy, IconEdit, IconExternal, IconFirst, IconFlip, IconLast, IconLocate, IconNext, IconSpark, IconUndo, IconWarn,
+  IconBack, IconBookmark, IconCheck, IconCopy, IconEdit, IconExternal, IconFirst, IconFlip, IconLast, IconLocate, IconMore, IconNext, IconSpark,
+  IconUndo, IconWarn,
 } from './Icons';
+import { toPgn } from '../lib/pgn';
 
 interface Props {
   board: BoardApi;
@@ -34,6 +36,10 @@ interface Props {
   compact?: boolean;
   /** The book's moves, to show its other lines (variations) beside the one on the board */
   book?: BookLines | null;
+  /** Save the board's position (and line) as a bookmark */
+  onBookmark?: () => void;
+  /** The PGN's Event tag: the book and page */
+  pgnEvent?: string;
 }
 
 export interface BookLines {
@@ -208,29 +214,48 @@ export function BoardPanel(props: Props) {
     a?.setAutoShapes(shapes.current);
   }, []);
 
-  const copyFen = async () => {
+  const copy = async (text: string, what: string) => {
+    setMenu(false);
     try {
-      await navigator.clipboard.writeText(fen);
-      setToast('FEN copied');
+      await navigator.clipboard.writeText(text);
+      setToast(`${what} copied`);
     } catch {
       setToast('Copy failed');
     }
   };
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useBack(menu, () => setMenu(false));
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false);
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+  const pgn = () => toPgn(board.state.bookLine ?? board.state.line, board.state.own, { event: props.pgnEvent });
 
   const moves = board.state.line.moves;
-  const startFen = board.state.line.start;
   const doubts = props.review?.doubts?.length ?? 0;
-  const diverged = board.state.divergedAt !== null;
+  const bookMoves = (board.state.bookLine ?? board.state.line).moves;
+  // following the user's own moves, off a line from the book
+  const diverged = board.state.divergedAt !== null && bookMoves.length > 0;
   // where the line leaves the book's main line for a variation
   const book = props.book ?? null;
   const offMain = useMemo(() => {
     if (!book) return null;
-    for (const m of moves) {
+    for (const m of bookMoves) {
       const c = bookChoices(book, m);
       if (c && !c.onMain) return c.mainId;
     }
     return null;
-  }, [book, moves]);
+  }, [book, bookMoves]);
 
   const status = (() => {
     if (!playable) return null;
@@ -262,18 +287,35 @@ export function BoardPanel(props: Props) {
               <IconEdit />
             </button>
           )}
-          <button className="icon-btn" onClick={copyFen} title="Copy FEN">
-            <IconCopy />
-          </button>
-          <a
-            className="icon-btn"
-            href={`https://lichess.org/analysis/standard/${fen.replace(/ /g, '_')}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open in Lichess"
-          >
-            <IconExternal />
-          </a>
+          {props.onBookmark && (
+            <button className="icon-btn" onClick={props.onBookmark} title="Save this position as a bookmark" aria-label="Save position">
+              <IconBookmark />
+            </button>
+          )}
+          <div className="bp-menu-anchor" ref={menuRef}>
+            <button className={`icon-btn ${menu ? 'on' : ''}`} onClick={() => setMenu((v) => !v)} title="Copy or export" aria-label="More" aria-expanded={menu}>
+              <IconMore />
+            </button>
+            {menu && (
+              <div className="popover bp-menu" role="menu">
+                <button role="menuitem" onClick={() => void copy(fen, 'FEN')}>
+                  <IconCopy size={16} /> Copy FEN <span className="bp-menu-hint">this position</span>
+                </button>
+                <button role="menuitem" onClick={() => void copy(pgn(), 'PGN')}>
+                  <IconCopy size={16} /> Copy PGN <span className="bp-menu-hint">the whole line</span>
+                </button>
+                <a
+                  role="menuitem"
+                  href={`https://lichess.org/analysis/standard/${fen.replace(/ /g, '_')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMenu(false)}
+                >
+                  <IconExternal size={16} /> Open in Lichess
+                </a>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -453,7 +495,7 @@ export function BoardPanel(props: Props) {
             </button>
           )}
         </div>
-        <MoveList board={board} startFen={startFen} book={book} />
+        <MoveList board={board} book={book} />
       </section>
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -496,10 +538,12 @@ function PromotionPicker({
   );
 }
 
-function MoveList({ board, startFen, book }: { board: BoardApi; startFen: string; book: BookLines | null }) {
-  const moves = board.state.line.moves;
+function MoveList({ board, book }: { board: BoardApi; book: BookLines | null }) {
+  const st = board.state;
+  const bookLine = st.bookLine ?? st.line;
+  const own = st.own;
+  const onOwn = st.divergedAt !== null && !!own && st.idx > own.at;
   const ref = useRef<HTMLDivElement>(null);
-  const div = board.state.divergedAt;
   useEffect(() => {
     // scroll only the list itself, never the surrounding panel
     const box = ref.current;
@@ -508,8 +552,10 @@ function MoveList({ board, startFen, book }: { board: BoardApi; startFen: string
     const top = el.offsetTop - box.offsetTop;
     if (top < box.scrollTop) box.scrollTop = top - 4;
     else if (top + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + el.offsetHeight - box.clientHeight + 4;
-  }, [board.state.idx]);
-  if (!moves.length)
+  }, [st.idx, onOwn]);
+  // no moves from the book here: the user's moves are the line
+  const ownOnly = !bookLine.moves.length && !!own;
+  if (!bookLine.moves.length && !own)
     return (
       <div className="move-list empty" ref={ref}>
         <p className="hint">Drag a piece or tap a square to play a move. Moves written in the book are clickable in the text.</p>
@@ -517,29 +563,73 @@ function MoveList({ board, startFen, book }: { board: BoardApi; startFen: string
     );
   const numOf = (before: string, first: boolean) =>
     fenSide(before) === 'w' ? `${fenMoveNumber(before)}.` : first ? `${fenMoveNumber(before)}…` : '';
-  let afterVariation = false;
-  const items = moves.flatMap((m, i) => {
-    const before = i === 0 ? startFen : moves[i - 1].fen;
-    const num = numOf(before, i === 0 || afterVariation);
-    const fromBook = m.linkId !== undefined;
+
+  const ownBlock = (inline: boolean) => {
+    if (!own) return null;
+    const ms = own.line.moves;
+    const items = ms.slice(own.at).map((m, k) => {
+      const i = own.at + k;
+      const before = i === 0 ? own.line.start : ms[i - 1].fen;
+      const num = numOf(before, k === 0);
+      return (
+        <button key={i} className={`mv-item own ${onOwn && st.idx === i + 1 ? 'current' : ''}`} onClick={() => board.goOwn(i + 1)}>
+          {num && <span className="num">{num}</span>}
+          {m.san}
+        </button>
+      );
+    });
+    if (inline) return items;
+    return (
+      <div key="own" className={`mv-own ${onOwn ? 'on' : ''}`} role="group" aria-label="Your moves">
+        <span className="mv-own-label">Your moves</span>
+        {items}
+        <button className="mv-own-drop" onClick={board.dropOwn} title="Remove your moves" aria-label="Remove your moves">
+          ×
+        </button>
+      </div>
+    );
+  };
+
+  if (ownOnly)
+    return (
+      <div className="move-list" ref={ref}>
+        <button className={`mv-item start ${st.idx === 0 ? 'current' : ''}`} onClick={() => board.goOwn(0)}>
+          Start
+        </button>
+        {ownBlock(true)}
+      </div>
+    );
+
+  const moves = bookLine.moves;
+  let afterBreak = false;
+  const items: ReactNode[] = [];
+  if (own && own.at === 0) {
+    items.push(ownBlock(false)!);
+    afterBreak = true;
+  }
+  moves.forEach((m, i) => {
+    const before = i === 0 ? bookLine.start : moves[i - 1].fen;
+    const num = numOf(before, i === 0 || afterBreak);
     // the book's own lines: its moves in bold or not as printed, its other moves here in brackets
-    const c = book && div === null ? bookChoices(book, m) : null;
+    const c = book ? bookChoices(book, m) : null;
     const weight = book?.weighted && c ? (c.link.main ? 'main' : 'var') : '';
-    const out = [
+    // the shared start of the two lines counts as the book's
+    const current = st.idx === i + 1 && !onOwn;
+    items.push(
       <button
         key={i}
-        className={`mv-item ${board.state.idx === i + 1 ? 'current' : ''} ${fromBook ? 'book' : 'own'} ${weight} ${div !== null && i >= div ? 'explore' : ''}`}
-        onClick={() => board.go(i + 1)}
+        className={`mv-item ${current ? 'current' : ''} ${m.linkId !== undefined ? 'book' : 'own'} ${weight}`}
+        onClick={() => board.goBook(i + 1)}
       >
         {num && <span className="num">{num}</span>}
         {m.san}
       </button>,
-    ];
-    afterVariation = false;
+    );
+    afterBreak = false;
     for (const alt of c?.alts.slice(0, 3) ?? []) {
       const p = preview(book!, alt);
-      afterVariation = true;
-      out.push(
+      afterBreak = true;
+      items.push(
         <span key={`${i}-v${alt}`} className="mv-var" role="group" aria-label="Variation">
           {p.ids.map((id, k) => {
             const l = book!.links[id];
@@ -560,11 +650,14 @@ function MoveList({ board, startFen, book }: { board: BoardApi; startFen: string
         </span>,
       );
     }
-    return out;
+    if (own && own.at === i + 1) {
+      items.push(ownBlock(false)!);
+      afterBreak = true;
+    }
   });
   return (
     <div className="move-list" ref={ref}>
-      <button className={`mv-item start ${board.state.idx === 0 ? 'current' : ''}`} onClick={() => board.go(0)}>
+      <button className={`mv-item start ${st.idx === 0 ? 'current' : ''}`} onClick={() => board.goBook(0)}>
         Start
       </button>
       {items}

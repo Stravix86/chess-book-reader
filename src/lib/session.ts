@@ -1,4 +1,4 @@
-import type { BookMeta, Diagram, LooseMove, MoveLink, PageRecord, Rect, SquareDoubt, TextChunk } from '../types';
+import type { BookMeta, Diagram, LooseMove, MoveFix, MoveLink, PageRecord, Rect, SquareDoubt, TextChunk } from '../types';
 import { isBusy, quiet } from './quiet';
 import * as db from './db';
 import { openPdf, closePdf, outline as pdfOutline, pageSizes, pageText, type OutlineItem, type PDFDocumentProxy } from './pdf';
@@ -9,7 +9,7 @@ import type { DetectedBoard, LearnedSample, Reading } from './vision/protocol';
 import { buildFen, placementToGrid, gridToPlacement, flipGrid, fenSide, sideInCheck } from './chess';
 import { sideFromMarks } from './vision/sideMarks';
 import { detectPdfPage } from './pageScan';
-import { Linker, buildChildren, type Children, type TextHit } from './notation';
+import { Linker, buildChildren, renumberLines, type Children, type TextHit } from './notation';
 
 /** Bump to force re-analysis of stored pages after detector improvements. */
 export const SCAN_VERSION = 11;
@@ -163,6 +163,8 @@ export class BookSession {
   private listeners = new Set<() => void>();
   private records = new Map<number, PageRecord>();
   private edits = new Map<string, Diagram>();
+  /** The user's corrections of misread moves, by page (chapter) */
+  private fixes = new Map<number, MoveFix[]>();
   private priority: number[] = [];
   private closed = false;
   private relinkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -240,6 +242,7 @@ export class BookSession {
       const data = await blob.arrayBuffer();
       // user corrections and confirmations (rows without either are leftovers: ignore them)
       for (const row of await db.getDiagramRows(this.state.book.id)) if (row.edited || row.reviewed) this.edits.set(row.id, row);
+      for (const f of await db.getFixes(this.state.book.id)) this.fixes.set(f.unit, [...(this.fixes.get(f.unit) ?? []), f]);
       for (const rec of await db.getPages(this.state.book.id)) if (rec.version === SCAN_VERSION) this.records.set(rec.page, rec);
       if (this.state.book.format === 'pdf') {
         const doc = await openPdf(data);
@@ -491,6 +494,65 @@ export class BookSession {
     this.scheduleRelearn();
   }
 
+  /** The user's correction of a move, if they made one */
+  fixOf(l: LooseMove): MoveFix | undefined {
+    const at = Number(l.id.slice(l.id.lastIndexOf('-') + 1));
+    return this.fixes.get(l.unit)?.find((f) => f.at === at);
+  }
+
+  /** Read a misread move as the user wrote it (`to` empty: as printed again). */
+  async fixMove(l: LooseMove, to: string) {
+    const at = Number(l.id.slice(l.id.lastIndexOf('-') + 1));
+    const prev = this.fixOf(l);
+    const list = (this.fixes.get(l.unit) ?? []).filter((f) => f.at !== at);
+    const f: MoveFix = { id: `${this.state.book.id}:${l.id}`, bookId: this.state.book.id, unit: l.unit, at, from: prev?.from ?? l.text, to };
+    if (to) list.push(f);
+    this.fixes.set(l.unit, list);
+    if (to) await db.putFix(f);
+    else await db.deleteFix(f.id);
+    await this.relink(true);
+  }
+
+  /**
+   * Read text with the user's corrections in place of what was misread; the moves found
+   * are placed back on the text as printed.
+   */
+  private linkText(linker: Linker, seg: string, unit: number, base: number, bold?: number[]): TextHit[] {
+    const fixes = (this.fixes.get(unit) ?? [])
+      .filter((f) => f.at >= base && f.at + f.from.length <= base + seg.length && seg.startsWith(f.from, f.at - base))
+      .sort((a, b) => a.at - b.at);
+    if (!fixes.length) return linker.text(seg, unit, false, bold);
+    let out = '';
+    const nb: number[] | undefined = bold ? [] : undefined;
+    const regions: { ns: number; ne: number; os: number; oe: number }[] = [];
+    let pos = 0;
+    for (const f of fixes) {
+      const s0 = f.at - base;
+      if (s0 < pos) continue;
+      out += seg.slice(pos, s0);
+      nb?.push(...bold!.slice(pos, s0));
+      // set apart, so the correction reads as a move of its own
+      const to = ` ${f.to} `;
+      const ns = out.length;
+      out += to;
+      nb?.push(...Array<number>(to.length).fill(bold![s0] ?? 0));
+      regions.push({ ns, ne: out.length, os: s0, oe: s0 + f.from.length });
+      pos = s0 + f.from.length;
+    }
+    out += seg.slice(pos);
+    nb?.push(...bold!.slice(pos));
+    const back = (i: number, end: boolean) => {
+      let d = 0;
+      for (const r of regions) {
+        if (end ? i <= r.ns : i < r.ns) break;
+        if (end ? i <= r.ne : i < r.ne) return end ? r.oe : r.os;
+        d = r.oe - r.ne;
+      }
+      return i + d;
+    };
+    return linker.text(out, unit, false, nb).map((h) => ({ ...h, start: back(h.start, false), end: back(h.end, true) }));
+  }
+
   async resetDiagram(d: Diagram) {
     this.edits.delete(d.id);
     await db.deleteDiagramRow(this.state.book.id, d.id);
@@ -661,9 +723,17 @@ export class BookSession {
           }
         }
     }
+    // move numbers the start of a line didn't give, from its numbered moves further on
+    const renum = renumberLines(linker.links);
+    if (renum.diagramFens.size)
+      for (const rec of this.records.values())
+        for (const d of rec.diagrams) {
+          const f = renum.diagramFens.get(d.id);
+          if (f && !this.edits.has(d.id) && f.split(' ').slice(0, 2).join(' ') === d.fen.split(' ').slice(0, 2).join(' ')) d.fen = withNumber(d.fen, f);
+        }
     this.textConfirmed = linker.confirmed;
     this.textCorrected = new Map([...linker.corrected].map((id) => [id, linker.diagramFens.get(id)!]));
-    const links = linker.links;
+    const links = renum.links;
     const byUnit = new Map<number, MoveLink[]>();
     for (const l of links) {
       const list = byUnit.get(l.unit);
@@ -719,12 +789,16 @@ export class BookSession {
     let fenN = 0;
     const runText = (from: number, to: number) => {
       if (to <= from) return;
-      const hits = linker.text(text.slice(from, to), p, false, weights ? bold.slice(from, to) : undefined);
+      const hits = this.linkText(linker, text.slice(from, to), p, from, weights ? bold.slice(from, to) : undefined);
       for (const h of hits) {
         const rects = this.rectsFor(chunks, map, from + h.start, from + h.end);
         if (h.linkId !== undefined) linker.links[h.linkId].rects = rects;
         else if (h.loose) {
-          if (rects.length) loose.push({ id: `${p}-${from + h.start}`, unit: p, rects, text: text.slice(from + h.start, from + h.end) });
+          if (rects.length) {
+            const at = from + h.start;
+            const fix = this.fixes.get(p)?.find((f) => f.at === at);
+            loose.push({ id: `${p}-${at}`, unit: p, rects, text: fix?.to ?? text.slice(at, from + h.end) });
+          }
         } else if (h.fen && rects.length) {
           const r = rects[0];
           const d: Diagram = {
@@ -778,7 +852,7 @@ export class BookSession {
     let fenN = 0;
     const flush = () => {
       if (!buf) return;
-      for (const h of linker.text(buf, c, false, bold)) {
+      for (const h of this.linkText(linker, buf, c, bufStart, bold)) {
         const hit = { ...h, start: h.start + bufStart, end: h.end + bufStart };
         if (h.fen) {
           const d: Diagram = {
@@ -982,4 +1056,12 @@ export function orientationFromText(text: TextChunk[], b: Rect): boolean | null 
   vote += trend(files); // +1 normal
   vote -= trend(ranks); // ranks increasing downwards = flipped
   return vote > 0 ? false : vote < 0 ? true : null;
+}
+
+/** `fen` with the move number of `from` */
+function withNumber(fen: string, from: string) {
+  const p = fen.split(' ');
+  while (p.length < 6) p.push(['w', '-', '-', '0', '1'][p.length - 1]);
+  p[5] = from.split(' ')[5] ?? p[5];
+  return p.join(' ');
 }
