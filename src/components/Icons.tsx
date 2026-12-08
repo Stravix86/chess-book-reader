@@ -102,6 +102,18 @@ export const IconLocate = (p: P) => (
     <path d="M8 9h8M8 12h8M8 15h5" />
   </Svg>
 );
+export const IconBookmark = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 4h10a1 1 0 011 1v15l-6-4-6 4V5a1 1 0 011-1z" />
+  </Svg>
+);
+export const IconMore = (p: P) => (
+  <Svg {...p}>
+    <circle cx="5" cy="12" r="1.2" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+    <circle cx="19" cy="12" r="1.2" fill="currentColor" />
+  </Svg>
+);
 export const IconCopy = (p: P) => (
   <Svg {...p}>
     <rect x="9" y="9" width="11" height="11" rx="2" />

@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { BookMeta, Diagram, PageRecord } from '../types';
+import type { BookMeta, Bookmark, Diagram, MoveFix, PageRecord } from '../types';
 
 interface Schema extends DBSchema {
   books: { key: string; value: BookMeta };
@@ -7,20 +7,30 @@ interface Schema extends DBSchema {
   pages: { key: string; value: PageRecord; indexes: { byBook: string } };
   /** EPUB image analysis cache + user edits for any diagram */
   diagrams: { key: string; value: Diagram & { key: string; bookId: string }; indexes: { byBook: string } };
+  /** The user's bookmarks and notes */
+  bookmarks: { key: string; value: Bookmark; indexes: { byBook: string } };
+  /** The user's corrections of misread moves */
+  fixes: { key: string; value: MoveFix; indexes: { byBook: string } };
 }
 
 let dbp: Promise<IDBPDatabase<Schema>> | null = null;
 
 function db() {
   if (!dbp) {
-    dbp = openDB<Schema>('chess-book-reader', 1, {
-      upgrade(d) {
-        d.createObjectStore('books', { keyPath: 'id' });
-        d.createObjectStore('files', { keyPath: 'id' });
-        const pages = d.createObjectStore('pages', { keyPath: 'key' });
-        pages.createIndex('byBook', 'bookId');
-        const dg = d.createObjectStore('diagrams', { keyPath: 'key' });
-        dg.createIndex('byBook', 'bookId');
+    dbp = openDB<Schema>('chess-book-reader', 2, {
+      upgrade(d, oldVersion) {
+        if (oldVersion < 1) {
+          d.createObjectStore('books', { keyPath: 'id' });
+          d.createObjectStore('files', { keyPath: 'id' });
+          const pages = d.createObjectStore('pages', { keyPath: 'key' });
+          pages.createIndex('byBook', 'bookId');
+          const dg = d.createObjectStore('diagrams', { keyPath: 'key' });
+          dg.createIndex('byBook', 'bookId');
+        }
+        if (oldVersion < 2) {
+          d.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+          d.createObjectStore('fixes', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+        }
       },
     });
   }
@@ -56,10 +66,10 @@ export async function putFile(id: string, blob: Blob) {
 
 export async function deleteBook(id: string) {
   const d = await db();
-  const tx = d.transaction(['books', 'files', 'pages', 'diagrams'], 'readwrite');
+  const tx = d.transaction(['books', 'files', 'pages', 'diagrams', 'bookmarks', 'fixes'], 'readwrite');
   await tx.objectStore('books').delete(id);
   await tx.objectStore('files').delete(id);
-  for (const store of ['pages', 'diagrams'] as const) {
+  for (const store of ['pages', 'diagrams', 'bookmarks', 'fixes'] as const) {
     const idx = tx.objectStore(store).index('byBook');
     let cur = await idx.openCursor(id);
     while (cur) {
@@ -100,4 +110,28 @@ export async function putDiagramRow(bookId: string, dgm: Diagram) {
 
 export async function deleteDiagramRow(bookId: string, diagramId: string) {
   await (await db()).delete('diagrams', `${bookId}:${diagramId}`);
+}
+
+export async function getBookmarks(bookId: string): Promise<Bookmark[]> {
+  return (await db()).getAllFromIndex('bookmarks', 'byBook', bookId);
+}
+
+export async function putBookmark(b: Bookmark) {
+  await (await db()).put('bookmarks', b);
+}
+
+export async function deleteBookmark(id: string) {
+  await (await db()).delete('bookmarks', id);
+}
+
+export async function getFixes(bookId: string): Promise<MoveFix[]> {
+  return (await db()).getAllFromIndex('fixes', 'byBook', bookId);
+}
+
+export async function putFix(f: MoveFix) {
+  await (await db()).put('fixes', f);
+}
+
+export async function deleteFix(id: string) {
+  await (await db()).delete('fixes', id);
 }

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Diagram, LooseMove, MoveLink, Rect } from '../types';
+import type { Diagram, LineMarks, LooseMove, MoveLink, Rect } from '../types';
 import { writtenLabel } from '../lib/notation';
 import type { BookSession, SessionState } from '../lib/session';
 import { renderPage } from '../lib/pdf';
@@ -21,6 +21,7 @@ interface Props {
   initial: { index: number; offset: number };
   target: NavTarget | null;
   activeLinkId: number | null;
+  marks: LineMarks;
   activeDiagramId: string | null;
   dim: boolean;
   autoScroll: boolean;
@@ -30,7 +31,7 @@ interface Props {
   onDiagram: (d: Diagram) => void;
   onMove: (l: MoveLink) => void;
   /** A move in the text not linked to the book's lines: play it from the board */
-  onLooseMove: (text: string) => void;
+  onLooseMove: (l: LooseMove) => void;
 }
 
 /** (a stable empty list, so pages without such moves don't redraw) */
@@ -348,6 +349,7 @@ export const PdfView = memo(function PdfView(props: Props) {
                   links={state.linksByUnit.get(i) ?? []}
                   loose={state.looseByUnit.get(i) ?? NONE}
                   activeLinkId={props.activeLinkId}
+                  marks={props.marks}
                   activeDiagramId={props.activeDiagramId}
                   onDiagram={props.onDiagram}
                   onMove={props.onMove}
@@ -424,6 +426,7 @@ const PageOverlay = memo(function PageOverlay({
   links,
   loose,
   activeLinkId,
+  marks,
   activeDiagramId,
   onDiagram,
   onMove,
@@ -433,8 +436,9 @@ const PageOverlay = memo(function PageOverlay({
   diagrams: Diagram[];
   links: MoveLink[];
   loose: LooseMove[];
-  onLooseMove: (text: string) => void;
+  onLooseMove: (l: LooseMove) => void;
   activeLinkId: number | null;
+  marks: LineMarks;
   activeDiagramId: string | null;
   onDiagram: (d: Diagram) => void;
   onMove: (l: MoveLink) => void;
@@ -447,7 +451,7 @@ const PageOverlay = memo(function PageOverlay({
         (l.rects ?? []).map((r, k) => (
           <button
             key={`${l.id}-${k}`}
-            className={`move-hit ${l.main === false ? 'var' : ''} ${activeLinkId === l.id ? 'active' : ''}`}
+            className={`move-hit ${l.main === false ? 'var' : ''} ${activeLinkId === l.id ? 'active' : marks.next === l.id ? 'next' : marks.played.has(l.id) ? 'played' : ''}`}
             style={pct([r[0] - 0.002, r[1], r[2] + 0.004, r[3]])}
             onClick={() => onMove(l)}
             title={`Show ${l.san} on the board${l.main === false ? ' (variation)' : l.main ? ' (main line)' : ''}`}
@@ -459,10 +463,10 @@ const PageOverlay = memo(function PageOverlay({
         l.rects.map((r, k) => (
           <button
             key={`${l.id}-${k}`}
-            className="move-hit loose"
+            className={`move-hit loose ${marks.looseId === l.id ? 'active' : ''}`}
             style={pct([r[0] - 0.002, r[1], r[2] + 0.004, r[3]])}
-            onClick={() => onLooseMove(l.text)}
-            title={`Play ${writtenLabel(l.text)} from the board's position`}
+            onClick={() => onLooseMove(l)}
+            title={`Play ${writtenLabel(l.text)} from the board's position (misread? you can fix it)`}
             aria-label={`Play ${writtenLabel(l.text)} on the board`}
           />
         )),

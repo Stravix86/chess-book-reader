@@ -793,6 +793,8 @@ kbd {
 .sidebar {
   grid-area: left;
   overflow: hidden;
+  /* (clip: focusing a tab must not scroll the panel sideways) */
+  overflow: clip;
   border-right: 1px solid var(--border);
   background: var(--surface);
   min-width: 0;
@@ -809,12 +811,15 @@ kbd {
 .sidebar-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 10px 10px 0;
+  gap: 2px;
+  padding: 10px 6px 0;
+  min-width: 0;
   border-bottom: 1px solid var(--border);
 }
 .sidebar-tabs > button[role='tab'] {
-  padding: 10px 10px 11px;
+  padding: 10px 7px 11px;
+  white-space: nowrap;
+  min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--muted);
@@ -1117,9 +1122,9 @@ kbd {
   box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .move-hit.loose {
-  /* not linked to the book's lines: plays from the board's position (dotted) */
+  /* not linked to the book's lines (often misread): plays from the board's position (dotted, amber) */
   box-shadow: none;
-  background-image: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent) 50%, transparent 50%);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--warn) 70%, transparent) 50%, transparent 50%);
   background-size: 4px 1.5px;
   background-repeat: repeat-x;
   background-position: left bottom;
@@ -1307,7 +1312,7 @@ kbd {
 .mv.loose {
   color: inherit;
   font-weight: inherit;
-  text-decoration: underline dotted color-mix(in srgb, var(--accent) 60%, transparent);
+  text-decoration: underline dotted color-mix(in srgb, var(--warn) 75%, transparent);
   text-underline-offset: 3px;
   background: none;
 }
@@ -2751,4 +2756,286 @@ kbd {
 }
 .piece-chip.empty {
   color: #5c5548;
+}
+
+/* The user's own moves: a branch off the book's line, kept beside it */
+.mv-own {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  flex-basis: 100%;
+  margin: 3px 0 3px 10px;
+  padding: 3px 4px 3px 8px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface-2);
+}
+.mv-own.on {
+  border-left-color: var(--accent);
+}
+.mv-own-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.mv-item.own {
+  color: var(--accent-text);
+}
+.mv-item.own.current {
+  color: var(--accent-ink);
+}
+.mv-own-drop {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+@media (hover: hover) {
+  .mv-own-drop:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+}
+
+/* The board's line on the page: moves already played, and the one "next" goes to */
+.move-hit.played,
+.mv.played {
+  background: color-mix(in srgb, var(--move-active) 32%, transparent);
+}
+.move-hit.next,
+.mv.next {
+  outline: 1.5px dashed rgba(230, 150, 0, 0.8);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+.move-hit.loose.active {
+  background: var(--move-active);
+  box-shadow: 0 0 0 2px rgba(255, 180, 0, 0.55);
+}
+
+/* ------------------------------------------------------------------ bookmarks */
+.bm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bm-item {
+  display: flex;
+  align-items: flex-start;
+  border-radius: 10px;
+}
+@media (hover: hover) {
+  .bm-item:hover {
+    background: var(--surface-2);
+  }
+}
+.bm-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px;
+  text-align: left;
+}
+.bm-board {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.bm-board .mini-board {
+  width: 56px;
+  height: 56px;
+}
+.bm-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bm-where {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.bm-label {
+  font-weight: 500;
+  color: var(--muted);
+}
+.bm-note {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.bm-note.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+.bm-edit {
+  margin: 6px 4px 0 0;
+  flex: none;
+}
+.note-dialog {
+  width: min(520px, 100%);
+}
+.note-body {
+  display: flex;
+  gap: 14px;
+  padding: 4px 20px 16px;
+  align-items: flex-start;
+}
+.note-board {
+  flex: none;
+  width: 120px;
+}
+.note-board .mini-board {
+  width: 120px;
+  height: 120px;
+}
+.note-input {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.note-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+@media (max-width: 520px) {
+  .note-body {
+    flex-direction: column;
+  }
+  .note-board,
+  .note-board .mini-board {
+    width: 96px;
+    height: 96px;
+  }
+  .note-input {
+    width: 100%;
+  }
+}
+
+/* the board panel's copy/export menu */
+.bp-menu-anchor {
+  position: relative;
+}
+.popover.bp-menu,
+.reader .popover.bp-menu {
+  /* (beside its button everywhere: not pinned to the screen like the settings menu on phones) */
+  position: absolute;
+  width: 230px;
+  padding: 6px;
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  bottom: auto;
+  max-height: none;
+}
+.bp-menu > button,
+.bp-menu > a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+}
+@media (hover: hover) {
+  .bp-menu > button:hover,
+  .bp-menu > a:hover {
+    background: var(--surface-2);
+  }
+}
+.bp-menu-hint {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* a notice with something to do */
+.toast.with-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 14px;
+}
+.toast-action {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: inherit;
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ fixing a misread move */
+.fix-dialog {
+  width: min(460px, 100%);
+}
+.fix-read {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  quotes: none;
+  color: var(--text);
+}
+.fix-body {
+  padding: 4px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fix-input {
+  font: inherit;
+  font-size: 17px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.fix-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.fix-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  min-height: 2.6em;
+}
+.fix-status.ok {
+  color: var(--accent-text);
+}
+.fix-status.bad {
+  color: var(--danger);
 }

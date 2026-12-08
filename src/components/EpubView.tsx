@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Diagram, MoveLink } from '../types';
+import type { Diagram, LineMarks, LooseMove, MoveLink } from '../types';
 import { epubTextStream, type BookSession, type SessionState } from '../lib/session';
 import { loadChapter } from '../lib/epub';
 import type { NavTarget } from './PdfView';
@@ -12,6 +12,7 @@ interface Props {
   initialOffset: number;
   target: (NavTarget & { anchor?: string; linkId?: number; diagramId?: string }) | null;
   activeLinkId: number | null;
+  marks: LineMarks;
   activeDiagramId: string | null;
   autoScroll: boolean;
   /** px at the bottom of the reading area covered by the mobile board sheet */
@@ -21,7 +22,7 @@ interface Props {
   onDiagram: (d: Diagram) => void;
   onMove: (l: MoveLink) => void;
   /** A move in the text not linked to the book's lines: play it from the board */
-  onLooseMove: (text: string) => void;
+  onLooseMove: (l: LooseMove) => void;
 }
 
 export function EpubView(props: Props) {
@@ -120,7 +121,10 @@ export function EpubView(props: Props) {
   useEffect(() => {
     const root = contentRef.current;
     if (!root) return;
-    root.querySelectorAll('.mv.active').forEach((n) => n.classList.remove('active'));
+    root.querySelectorAll('.mv.active, .mv.played, .mv.next').forEach((n) => n.classList.remove('active', 'played', 'next'));
+    for (const id of props.marks.played) root.querySelectorAll(`.mv[data-link="${id}"]`).forEach((n) => n.classList.add('played'));
+    if (props.marks.next !== null) root.querySelectorAll(`.mv[data-link="${props.marks.next}"]`).forEach((n) => n.classList.add('next'));
+    if (props.marks.looseId) root.querySelector(`.mv[data-loose="${CSS.escape(props.marks.looseId)}"]`)?.classList.add('active');
     root.querySelectorAll('.dg-wrap.active').forEach((n) => n.classList.remove('active'));
     if (props.activeLinkId !== null) {
       const els = root.querySelectorAll(`.mv[data-link="${props.activeLinkId}"]`);
@@ -130,7 +134,7 @@ export function EpubView(props: Props) {
     }
     if (props.activeDiagramId) root.querySelector(`.dg-wrap[data-diagram="${props.activeDiagramId}"]`)?.classList.add('active');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.activeLinkId, props.activeDiagramId, version]);
+  }, [props.activeLinkId, props.activeDiagramId, props.marks, version]);
 
   // when the board sheet rises over the text, keep the move it shows above the sheet
   const prevInset = useRef(props.bottomInset);
@@ -175,7 +179,7 @@ export function EpubView(props: Props) {
     const lm = t.closest('[data-loose]');
     if (lm) {
       e.preventDefault();
-      props.onLooseMove(lm.textContent ?? '');
+      props.onLooseMove({ id: lm.getAttribute('data-loose') ?? '', unit: chapter, rects: [], text: lm.textContent ?? '' });
       return;
     }
     const dg = t.closest('[data-diagram]');
@@ -254,7 +258,7 @@ function decorateMoves(body: HTMLElement, hits: { start: number; end: number; li
         span.setAttribute('tabindex', '0');
       } else if (h.loose) {
         span.className = 'mv loose';
-        span.setAttribute('data-loose', '');
+        span.setAttribute('data-loose', `${chapter}-${h.start}`);
         span.setAttribute('role', 'button');
         span.setAttribute('tabindex', '0');
         span.title = 'Play this move from the board’s position';

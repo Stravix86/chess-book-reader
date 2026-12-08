@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useBack } from '../lib/back';
-import type { BookMeta, Diagram, MoveLink } from '../types';
+import type { BookMeta, Bookmark, BoardSource, Diagram, LineMarks, LooseMove, MoveLink } from '../types';
 import * as db from '../lib/db';
 import { BookSession, needsReview } from '../lib/session';
 import { useBoard, linkToMove, placeWritten } from '../lib/useBoard';
@@ -11,11 +11,15 @@ import { useSettings } from '../lib/settings';
 import { BoardPanel } from './BoardPanel';
 import { MAX_ZOOM, MIN_ZOOM, PdfView, type NavTarget } from './PdfView';
 import { EpubView } from './EpubView';
-import { Sidebar } from './Sidebar';
+import { Sidebar, type SidebarTab } from './Sidebar';
+import { NoteDialog } from './NoteDialog';
+import { FixMoveDialog } from './FixMoveDialog';
+import { newBookmarkId, relinkLine, saveBoard, useBookmarks } from '../lib/bookmarks';
+import { fenMoveNumber, fenSide } from '../lib/chess';
 import { PositionEditor } from './PositionEditor';
 import { PanelResizer, savedRightWidth, useSheetDrag, type SheetState } from './dragPanels';
 import { SettingsMenu } from './SettingsMenu';
-import { IconBack, IconBoard, IconChevronDown, IconChevronUp, IconMinus, IconPlus, IconSliders, IconToc } from './Icons';
+import { IconBack, IconBoard, IconBookmark, IconChevronDown, IconChevronUp, IconMinus, IconPlus, IconSliders, IconToc } from './Icons';
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches);
@@ -46,6 +50,8 @@ export function Reader({ bookId, onExit }: { bookId: string; onExit: () => void 
       const m: BookMeta = { ...meta, openedAt: Date.now() };
       db.putBook(m);
       s = new BookSession(m);
+      // (for checking the reader against books in development)
+      if (import.meta.env.DEV) (window as unknown as { __session?: BookSession }).__session = s;
       setSession(s);
       s.open();
     });
@@ -83,7 +89,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
   const [sheet, setSheet] = useState<SheetState>('closed');
   const sheetDrag = useSheetDrag(sheet, setSheet);
   const [rightW, setRightW] = useState<number | null>(savedRightWidth);
-  const [tab, setTab] = useState<'contents' | 'diagrams'>('diagrams');
+  const [tab, setTab] = useState<SidebarTab>('diagrams');
   const [zoom, setZoom] = useState(1);
   const [pos, setPos] = useState(() => ({ index: book.progress?.index ?? 0, offset: book.progress?.offset ?? 0 }));
   const [chapter, setChapter] = useState(book.progress?.index ?? 0);
@@ -99,6 +105,8 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
   useBack(mobile && leftOpen, () => setLeftOpen(false));
   useBack(showSettings, () => setShowSettings(false));
   useBack(!!editing, () => setEditing(null));
+  const bookmarks = useBookmarks(book.id);
+  const [noteEdit, setNoteEdit] = useState<{ bookmark: Bookmark; isNew: boolean } | null>(null);
 
   // ------------------------------------------------------------- progress
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,6 +131,17 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
     activeDiagram?.id ?? (source.kind === 'move' ? state.links[source.linkId]?.anchor ?? null : null);
   const anchorDiagram = anchorDiagramId ? state.diagrams.find((d) => d.id === anchorDiagramId) ?? null : null;
   const highlightDiagramId = board.state.idx === 0 ? anchorDiagramId : null;
+  // the board's line on the page: the moves it has been through, and where "next" goes
+  const lineMoves = board.state.line.moves;
+  const lineIdx = board.state.idx;
+  const marks = useMemo<LineMarks>(() => {
+    const played = new Set<number>();
+    for (let k = 0; k < lineIdx - 1; k++) {
+      const id = lineMoves[k].linkId;
+      if (id !== undefined) played.add(id);
+    }
+    return { played, next: lineMoves[lineIdx]?.linkId ?? null, looseId: lineMoves[lineIdx - 1]?.looseId ?? null };
+  }, [lineMoves, lineIdx]);
 
   const revealBoard = useCallback(() => {
     if (mobile) setSheet((s) => (s === 'closed' ? 'half' : s));
@@ -155,25 +174,37 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
 
   // a move the book's lines couldn't be followed to: play it from wherever the board is
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeFix, setNoticeFix] = useState<LooseMove | null>(null);
+  const [fixing, setFixing] = useState<LooseMove | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 2600);
+    const t = setTimeout(() => {
+      setNotice(null);
+      setNoticeFix(null);
+    }, noticeFix ? 4200 : 2600);
     return () => clearTimeout(t);
-  }, [notice]);
+  }, [notice, noticeFix]);
+  const say = useCallback((text: string, fix: LooseMove | null = null) => {
+    setNotice(text);
+    setNoticeFix(fix);
+  }, []);
   const boardState = board.state;
   const playLoose = useCallback(
-    (text: string) => {
+    (l: LooseMove) => {
+      const text = session.fixOf(l)?.to ?? l.text;
       const r = placeWritten(boardState, text);
       if (!r) {
-        setNotice(`${writtenLabel(text)} can’t be played from the board’s position`);
+        // misread, or not a move of this position: the user can say what it is
+        setFixing(l);
         return;
       }
       board.go(r.idx);
-      board.playLine([r.move]);
+      board.playLine([{ ...r.move, looseId: l.id }]);
       tick();
       revealBoard();
+      say(`Played ${writtenLabel(text)}`, l);
     },
-    [boardState, board, revealBoard],
+    [boardState, board, revealBoard, session, say],
   );
 
   const bookLines = useMemo(
@@ -316,6 +347,51 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
     return 'Analysis board';
   })();
 
+  // ------------------------------------------------------------- bookmarks
+  const bookmarkPage = () =>
+    setNoteEdit({
+      isNew: true,
+      bookmark: { id: newBookmarkId(), bookId: book.id, createdAt: Date.now(), unit: isPdf ? pos.index : chapter, offset: isPdf ? pos.offset : 0, note: '' },
+    });
+  const bookmarkBoard = () => {
+    const cur = currentMove?.linkId !== undefined ? state.links[currentMove.linkId] : null;
+    const unit = cur?.unit ?? anchorDiagram?.unit ?? (isPdf ? pos.index : chapter);
+    const offset = cur?.rects?.[0]?.[1] ?? (anchorDiagram && anchorDiagram.unit === unit ? anchorDiagram.bbox[1] : isPdf && unit === pos.index ? pos.offset : 0);
+    const before = board.state.idx > 1 ? board.state.line.moves[board.state.idx - 2].fen : board.state.line.start;
+    const moveLabel = currentMove ? `${fenMoveNumber(before)}${fenSide(before) === 'w' ? '.' : '…'}${currentMove.san}` : '';
+    const label = [sourceLabel.replace(/ · .*$/, ''), moveLabel].filter(Boolean).join(' · ');
+    setNoteEdit({
+      isNew: true,
+      bookmark: {
+        id: newBookmarkId(), bookId: book.id, createdAt: Date.now(), unit, offset: Math.max(0, offset - 0.02), note: '',
+        board: saveBoard(board.state, board.fen, label, anchorDiagram?.id),
+      },
+    });
+  };
+  const openBookmark = (b: Bookmark) => {
+    if (!isPdf) {
+      setChapter(b.unit);
+      initial.current = { index: b.unit, offset: b.offset };
+    }
+    setTarget({ unit: b.unit, rect: [0, b.offset, 1, 0], align: 'start', nonce: ++nonce.current });
+    if (mobile) setLeftOpen(false);
+    const sb = b.board;
+    if (!sb) return;
+    const bookLine = relinkLine(sb.line, state.links, b.unit);
+    const own = sb.own ? { at: sb.own.at, line: relinkLine(sb.own.line, state.links, b.unit) } : null;
+    const dg = sb.diagramId ? state.diagrams.find((d) => d.id === sb.diagramId) : undefined;
+    const firstLink = bookLine.moves.find((m) => m.linkId !== undefined)?.linkId;
+    const src: BoardSource =
+      dg && dg.fen.split(' ')[0] === bookLine.start.split(' ')[0]
+        ? { kind: 'diagram', diagramId: dg.id }
+        : firstLink !== undefined
+          ? { kind: 'move', linkId: firstLink }
+          : { kind: 'free' };
+    board.restore({ book: bookLine, own, onOwn: sb.divergedAt !== null, idx: sb.idx, source: src, orientation: sb.orientation });
+    if (mobile) setSheet('half');
+    else setRightOpen(true);
+  };
+
   const pageCount = state.scan.total;
   const progressLabel = isPdf ? `${pos.index + 1} / ${pageCount}` : `${chapter + 1} / ${pageCount}`;
   const chapterTitle = !isPdf ? state.epub?.chapters[chapter]?.title : undefined;
@@ -336,6 +412,8 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
       onNextDiagram={state.diagrams.length ? () => stepDiagram(1) : null}
       compact={mobile}
       book={bookLines}
+      onBookmark={bookmarkBoard}
+      pgnEvent={`${book.title}, ${sourceLabel.includes('·') ? sourceLabel.split('· ').pop() : unitLabel(isPdf ? pos.index : chapter)}`}
     />
   );
 
@@ -399,6 +477,9 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
               <span>/ {pageCount}</span>
             </form>
           )}
+          <button className="icon-btn" onClick={bookmarkPage} title="Bookmark this page" aria-label="Bookmark this page">
+            <IconBookmark />
+          </button>
           <div className="settings-anchor">
             <button className={`icon-btn ${showSettings ? 'on' : ''}`} data-settings-toggle onClick={() => setShowSettings((v) => !v)} title="Display settings" aria-label="Display settings">
               <IconSliders />
@@ -432,14 +513,29 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             }}
             onRescan={(u) => session.rescan(u)}
             onClose={() => setLeftOpen(false)}
+            bookmarks={bookmarks.list}
+            onBookmark={openBookmark}
+            onEditBookmark={(b) => setNoteEdit({ bookmark: b, isNew: false })}
           />
         )}
       </aside>
       {mobile && leftOpen && <div className="scrim" onClick={() => setLeftOpen(false)} />}
 
       {notice && (
-        <div className="toast reader-toast" role="status">
+        <div className={`toast reader-toast ${noticeFix ? 'with-action' : ''}`} role="status">
           {notice}
+          {noticeFix && (
+            <button
+              className="toast-action"
+              onClick={() => {
+                setFixing(noticeFix);
+                setNotice(null);
+                setNoticeFix(null);
+              }}
+            >
+              Wrong move? Fix it
+            </button>
+          )}
         </div>
       )}
       <main className="content">
@@ -467,6 +563,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             initial={initial.current}
             target={target}
             activeLinkId={activeLinkId}
+            marks={marks}
             activeDiagramId={highlightDiagramId}
             dim={settings.theme === 'dark' && settings.darkPages}
             autoScroll={settings.autoScroll}
@@ -485,6 +582,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             initialOffset={initial.current.index === chapter ? initial.current.offset : 0}
             target={target}
             activeLinkId={activeLinkId}
+            marks={marks}
             activeDiagramId={highlightDiagramId}
             autoScroll={settings.autoScroll}
             bottomInset={mobile ? sheetDrag.inset : 0}
@@ -527,6 +625,57 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
         </section>
       )}
 
+      {fixing && (
+        <FixMoveDialog
+          read={session.fixOf(fixing)?.from ?? fixing.text}
+          current={session.fixOf(fixing)?.to}
+          board={board.state}
+          onClose={() => setFixing(null)}
+          onSave={(to) => {
+            const l = fixing;
+            setFixing(null);
+            const r = placeWritten(board.state, to);
+            if (r) {
+              board.go(r.idx);
+              board.playLine([{ ...r.move, looseId: l.id }]);
+              revealBoard();
+            }
+            say('Saved. The book’s moves are being read again with your fix.');
+            void session.fixMove(l, to);
+          }}
+          onRemove={
+            session.fixOf(fixing)
+              ? () => {
+                  const l = fixing;
+                  setFixing(null);
+                  void session.fixMove(l, '');
+                }
+              : undefined
+          }
+        />
+      )}
+      {noteEdit && (
+        <NoteDialog
+          title={noteEdit.isNew ? (noteEdit.bookmark.board ? 'Save position' : 'Bookmark page') : 'Bookmark'}
+          where={[unitLabel(noteEdit.bookmark.unit).replace('p. ', 'Page ').replace('§', 'Section '), noteEdit.bookmark.board?.label].filter(Boolean).join(' · ')}
+          fen={noteEdit.bookmark.board?.fen}
+          note={noteEdit.bookmark.note}
+          onClose={() => setNoteEdit(null)}
+          onSave={(note) => {
+            void bookmarks.save({ ...noteEdit.bookmark, note });
+            setNoteEdit(null);
+            say(noteEdit.isNew ? 'Bookmark saved' : 'Note saved');
+          }}
+          onDelete={
+            noteEdit.isNew
+              ? undefined
+              : () => {
+                  void bookmarks.remove(noteEdit.bookmark.id);
+                  setNoteEdit(null);
+                }
+          }
+        />
+      )}
       {editing && (
         <PositionEditor
           diagram={editing}

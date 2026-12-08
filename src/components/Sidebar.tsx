@@ -1,24 +1,29 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { pieceSrc } from './Board';
-import type { Diagram } from '../types';
+import type { Bookmark, Diagram } from '../types';
 import { needsReview, type SessionState } from '../lib/session';
 import type { OutlineItem } from '../lib/pdf';
 import type { EpubTocItem } from '../lib/epub';
 import { placementToGrid } from '../lib/chess';
 import { BOARD_THEMES, useSettings } from '../lib/settings';
-import { IconClose, IconWarn, IconCheck } from './Icons';
+import { IconBookmark, IconClose, IconEdit, IconWarn, IconCheck } from './Icons';
 
 interface Props {
   state: SessionState;
-  tab: 'contents' | 'diagrams';
-  onTab: (t: 'contents' | 'diagrams') => void;
+  tab: SidebarTab;
+  onTab: (t: SidebarTab) => void;
   currentUnit: number;
   activeDiagramId: string | null;
   onGoto: (unit: number, anchor?: string) => void;
   onDiagram: (d: Diagram) => void;
   onRescan: (unit: number) => void;
   onClose: () => void;
+  bookmarks: Bookmark[];
+  onBookmark: (b: Bookmark) => void;
+  onEditBookmark: (b: Bookmark) => void;
 }
+
+export type SidebarTab = 'contents' | 'diagrams' | 'notes';
 
 export function Sidebar(props: Props) {
   const { state, tab } = props;
@@ -33,6 +38,9 @@ export function Sidebar(props: Props) {
         <button role="tab" aria-selected={tab === 'diagrams'} className={tab === 'diagrams' ? 'on' : ''} onClick={() => props.onTab('diagrams')}>
           Diagrams <span className="count">{imageDiagrams.length}</span>
         </button>
+        <button role="tab" aria-selected={tab === 'notes'} className={tab === 'notes' ? 'on' : ''} onClick={() => props.onTab('notes')}>
+          Bookmarks {props.bookmarks.length > 0 && <span className="count">{props.bookmarks.length}</span>}
+        </button>
         <button className="icon-btn sidebar-close" onClick={props.onClose} aria-label="Close sidebar">
           <IconClose />
         </button>
@@ -44,11 +52,61 @@ export function Sidebar(props: Props) {
           ) : (
             <EpubToc items={state.epub!.toc} current={props.currentUnit} onGoto={props.onGoto} />
           )
+        ) : tab === 'notes' ? (
+          <BookmarkList list={props.bookmarks} isPdf={isPdf} onOpen={props.onBookmark} onEdit={props.onEditBookmark} />
         ) : (
           <DiagramGrid state={state} activeId={props.activeDiagramId} onDiagram={props.onDiagram} onRescan={props.onRescan} isPdf={isPdf} />
         )}
       </div>
     </div>
+  );
+}
+
+function BookmarkList({
+  list,
+  isPdf,
+  onOpen,
+  onEdit,
+}: {
+  list: Bookmark[];
+  isPdf: boolean;
+  onOpen: (b: Bookmark) => void;
+  onEdit: (b: Bookmark) => void;
+}) {
+  if (!list.length)
+    return (
+      <div className="toc-empty">
+        <p>No bookmarks yet.</p>
+        <p className="hint">
+          Tap <IconBookmark size={14} /> at the top to bookmark the page you’re reading, or the same button above the board to save a
+          position with a note.
+        </p>
+      </div>
+    );
+  return (
+    <ul className="bm-list">
+      {list.map((b) => (
+        <li key={b.id} className="bm-item">
+          <button className="bm-open" onClick={() => onOpen(b)}>
+            {b.board && (
+              <span className="bm-board">
+                <MiniBoard fen={b.board.fen} />
+              </span>
+            )}
+            <span className="bm-text">
+              <span className="bm-where">
+                {isPdf ? `Page ${b.unit + 1}` : `Section ${b.unit + 1}`}
+                {b.board && <span className="bm-label"> · {b.board.label}</span>}
+              </span>
+              {b.note ? <span className="bm-note">{b.note}</span> : <span className="bm-note empty">No note</span>}
+            </span>
+          </button>
+          <button className="icon-btn bm-edit" onClick={() => onEdit(b)} title="Edit note" aria-label="Edit note">
+            <IconEdit size={16} />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -120,6 +120,7 @@ export interface MoveLink {
 
 /** A move in the text the book's lines couldn't be followed to; tapping it plays it on the board. */
 export interface LooseMove {
+  /** `${unit}-${offset of the move in the page's (chapter's) text}` */
   id: string;
   unit: number;
   /** PDF: rects on the page (normalized) */
@@ -133,6 +134,18 @@ export interface BoardMove {
   uci: string;
   fen: string;
   linkId?: number;
+  /** A move from the text that isn't linked to the book's lines (see LooseMove), played from the board */
+  looseId?: string;
+}
+
+/** Where the board is in its line, shown on the book's text. */
+export interface LineMarks {
+  /** Book moves the board's line has already been through (before the one shown) */
+  played: ReadonlySet<number>;
+  /** The book's move the next-move button goes to */
+  next: number | null;
+  /** The unlinked move the board shows, if it shows one */
+  looseId: string | null;
 }
 
 export interface BoardLine {
@@ -144,3 +157,42 @@ export type BoardSource =
   | { kind: 'diagram'; diagramId: string }
   | { kind: 'move'; linkId: number }
   | { kind: 'free' };
+
+/** A bookmark the user saved: a place in the book, with an optional note and board position. */
+export interface Bookmark {
+  id: string;
+  bookId: string;
+  createdAt: number;
+  /** PDF page or EPUB chapter, and how far down it (0..1) */
+  unit: number;
+  offset: number;
+  note: string;
+  /** A position saved from the board, with the line that led to it */
+  board?: SavedBoard;
+}
+
+export interface SavedBoard {
+  /** e.g. "Line from diagram 12 · 21.♘g1" */
+  label: string;
+  fen: string;
+  line: BoardLine;
+  idx: number;
+  own: { at: number; line: BoardLine } | null;
+  divergedAt: number | null;
+  orientation: 'white' | 'black';
+  diagramId?: string;
+}
+
+/** The user's correction of a move the text was misread for ("33J'.:el" → "33.Re1"). */
+export interface MoveFix {
+  /** `${bookId}:${looseId}` */
+  id: string;
+  bookId: string;
+  unit: number;
+  /** offset of the move in the page's (chapter's) text */
+  at: number;
+  /** the text as read */
+  from: string;
+  /** the move as the user wrote it */
+  to: string;
+}
