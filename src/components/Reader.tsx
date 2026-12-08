@@ -131,7 +131,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
 
   const openDiagram = useCallback(
     (d: Diagram) => {
-      const moves = lineFrom(state.links, state.children, d.fen).map(linkToMove);
+      const moves = lineFrom(state.links, state.children, d.fen, { diagramId: d.id, unit: d.unit }).map(linkToMove);
       board.load({ start: d.fen, moves }, 0, { kind: 'diagram', diagramId: d.id }, d.flipped ? 'black' : 'white');
       revealBoard();
     },
@@ -535,7 +535,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             const d = { ...editing, fen, sideGuessed: false };
             setEditing(null);
             await session.saveDiagram(d);
-            const moves = lineFrom(state.links, state.children, fen).map(linkToMove);
+            const moves = lineFrom(state.links, state.children, fen, { diagramId: d.id, unit: d.unit }).map(linkToMove);
             board.load({ start: fen, moves }, 0, { kind: 'diagram', diagramId: d.id }, d.flipped ? 'black' : 'white');
           }}
           onReset={async () => {

@@ -651,10 +651,10 @@ export class BookSession {
           const f = linker.diagramFens.get(d.id);
           if (!f || this.edits.has(d.id)) continue;
           if (linker.corrected.has(d.id)) {
+            // (its doubts are kept: a full relink starts again from the scanner's reading)
             d.fen = f;
             d.confidence = Math.max(d.confidence, 0.9);
-            d.doubts = undefined;
-          } else if (d.sideGuessed) d.fen = f;
+          } else if (d.sideGuessed || f.split(' ').slice(0, 2).join(' ') === d.fen.split(' ').slice(0, 2).join(' ')) d.fen = f; // (and the move number from the text)
           if (linker.confirmed.has(d.id) && !linker.corrected.has(d.id)) {
             d.confidence = Math.max(d.confidence, 0.95);
             d.doubts = undefined;
