@@ -100,16 +100,21 @@ export function looksOcr(raw: string) {
 
 /** Unknown piece: an unreadable figurine; which piece it is, the position decides. */
 export const UNKNOWN_PIECE = '¿';
+/** A file the scan couldn't read ("J�M7": a rook to d7): any file the position allows. */
+const UNKNOWN_FILE = '⁇';
 
 /** The figurine an OCR misreading stands for, or null when it isn't one. */
 function ocrPiece(j: string): string | null {
-  if (j.includes('\uFFFD')) return j.length === 1 ? UNKNOWN_PIECE : null;
+  // an unreadable figurine, perhaps with a smudge ("�", "J�"): the position decides
+  if (j.includes('\uFFFD')) return j.length <= 3 ? UNKNOWN_PIECE : null;
   if (/[WVM¥Y]|^P°$/.test(j)) return '♕';
   if (/[>@©<]/.test(j) || /^['\\]i?t/.test(j) || /;t/.test(j)) return '♔';
-  if (/[E!"=§]|:g|^l3$|^:S$|^:?B:$/.test(j)) return '♖';
+  if (/[E!"=§]|:g|^l3$|^:S$|^:?B:$|^J'f?$/.test(j)) return '♖';
   if (j === ":1'1") return UNKNOWN_PIECE;
   if (/^(?:i|il?\.|\.?\.i|i?J\.)$/.test(j)) return '♗';
   if (/^[tlLCiIJDbZG:'&]{2,4}$/.test(j)) return '♘';
+  // a longer smudge of the same strokes (":i:'i:"): a rook or a knight, the position decides
+  if (/^(?=.*[:'])[tlLCiIJDbZG:'&]{5,6}$/.test(j)) return UNKNOWN_PIECE;
   if (j === 't' || j === 'l' || j === 'm' || j === 'A') return UNKNOWN_PIECE;
   return null;
 }
@@ -154,6 +159,12 @@ function repairOcr(s0: string, at0: number[]) {
   r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`g(?=[a-h] ?[1-8lIsS](?:[\s!?+t),;.:]|$))`, 'g'), () => '♖');
   // a rook read as "E1" ("28.E1e8#", "E1xe l")
   r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`E1(?=x?[a-h] ?[1-8lIsS](?:[\s!?+t#),;.:]|$))`, 'g'), () => '♖');
+  // a rook read as "J'f" ("21...J'fad8"): the f is part of the figurine, not a file
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`J'f(?=x?[a-h]?[1-8]?x?[a-h] ?[1-8lIsS](?:[\s!?+t#),;.:]|$))`, 'g'), () => '♖');
+  // knights read with file letters or digits in them ("ctJe5", "t2Jc3", "c!bf3", "fllxf3", "t/Jd2")
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(?:ctJ|c!lJ|c!li|c!l|c!b|c!D|[tl]2J|t\/J|fll|'ll)( ?)(x?)(?=` + SQUARE + ')', 'g'), (m) => '♘' + m[2]);
+  // a pawn capture with a capital X ("26.fXe3")
+  r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`([a-h])X(?=[a-h][1-8])`, 'g'), (m) => m[1] + 'x');
   // a queen read as "'1Mf", "\Wi'", "Vff", "W/" (it may swallow an f that isn't a file)
   r = subAt(r.s, r.at, new RegExp(BEFORE + String.raw`(?:['"\\]{0,2}1?['"\\]?[MWV¥Y][*i'/\\!rf]{0,3})(x?)(?=` + SQUARE + ')', 'g'), (m) => '♕' + m[1]);
   // figurine misreadings glued to a move ("tllf6", "lllxf7", "Elaf8", "i.c4", "l3xh7", "\uFFFDxd5")
@@ -180,13 +191,24 @@ function repairOcr(s0: string, at0: number[]) {
   r = subAt(r.s, r.at, /(?<=[a-h][1-8])t(?=[\s!?),;.:]|$)/g, () => '+');
   // move numbers broken up ("1 6 . .", "l 1 .", "10,", "4S.", "SO."): "." for White, "..." for Black
   // (the pieces may even sit on lines of their own: "12\n• . .\n♘a5", when Black's dots are there)
-  r = subAt(r.s, r.at, /(?<![\w\d-])([\dlISO](?: ?[\dlISOo]){0,2})[ \n]*((?:[.,•][ \n]*){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
+  r = subAt(r.s, r.at, /(?<![\w\d\-⁇¿♔♕♖♗♘])([\dlISO](?: ?[\dlISOo]){0,2})[ \n]*((?:[.,•][ \n]*){1,4})(?=[♔♕♖♗♘¿KQRBN]|[a-h][1-8x]|[O0]-[O0])/g, (m) => {
     const digits = m[1].replace(/ /g, '').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/[Oo]/g, '0');
     if (!/^\d{1,3}$/.test(digits) || digits.startsWith('0')) return null;
     const dots = (m[2].match(/[.,•]/g) ?? []).length;
     if (m[0].includes('\n') && dots < 2) return null;
     const out = digits + (dots >= 2 ? '...' : '.');
     return out === m[0] ? null : out;
+  });
+  // Last resort: a numbered move whose figurine no rule knows, glued to its square
+  // ("19...J'fd8", "20.%�d2", "19 . . J�M7"): it becomes an unknown piece and the position
+  // decides which (see Linker.resolve). A square whose file was misread too (the M of
+  // "J�M7") keeps only its rank. Only shapes no word has: a sign in it that isn't a letter.
+  r = subAt(r.s, r.at, /(?<![\w\d\-⁇¿♔♕♖♗♘])([1-9lI](?: ?[\dlISOo]){0,2})([ \n]*(?:[.,•][ \n]*){1,4})([^\s\d.,;()♔♕♖♗♘¿+#=•][^\s.,;()♔♕♖♗♘¿•]{0,4}?)(x?)([a-h]|[A-Z])([1-8])(?=[\s!?+#),;.:]|$)/g, (m) => {
+    if (!/[^A-Za-z]/.test(m[3])) return null;
+    const digits = m[1].replace(/ /g, '').replace(/[lI]/g, '1').replace(/S/g, '5').replace(/[Oo]/g, '0');
+    if (!/^\d{1,3}$/.test(digits)) return null;
+    const black = (m[2].match(/[.,•]/g) ?? []).length >= 2;
+    return digits + (black ? '...' : '.') + UNKNOWN_PIECE + m[4] + (/[a-h]/.test(m[5]) ? m[5] : UNKNOWN_FILE) + m[6];
   });
   return r;
 }
@@ -198,7 +220,7 @@ function repairOcr(s0: string, at0: number[]) {
 const PIECE = String.raw`(?:Кр|¿|[A-Z]|[À-ÞĀ-ɏА-Я☀-➿-])`;
 const SQ = '[a-h][1-8]';
 const PROMO_RE = String.raw`(?:=?[QRBNDTSCLAFФЛКС♕♖♗♘])`;
-const SAN = String.raw`(?:${PIECE}[a-h]?[1-8]?[x:]?${SQ}|[a-h][x:]${SQ}${PROMO_RE}?|${SQ}${PROMO_RE}?|[O0]-[O0](?:-[O0])?|[x:]${SQ})`;
+const SAN = String.raw`(?:${PIECE}[a-h]?[1-8]?[x:]?${SQ}|¿[x:]?⁇[1-8]|[a-h][x:]${SQ}${PROMO_RE}?|${SQ}${PROMO_RE}?|[O0]-[O0](?:-[O0])?|[x:]${SQ})`;
 const LAN = String.raw`(?:${PIECE}?${SQ}[-x:]${SQ}${PROMO_RE}?)`;
 const TOKEN_RE = new RegExp(
   String.raw`(\()|(\))|` +
@@ -215,6 +237,8 @@ interface Parsed {
   slot: string; // the piece as written ('' pawn / castling, '?' missing)
   rest: string; // disambiguation, capture, square, promotion
   lan: RegExpMatchArray | null;
+  /** The rank was printed "s" in a scan, read as a 5: it may be an 8 */
+  maybe8?: boolean;
 }
 
 function parseMove(t: string): Parsed {
@@ -592,6 +616,15 @@ export class Linker {
    * legally make the move. Each unambiguous move teaches the book's notation.
    */
   private resolve(before: string, p: Parsed, learn: boolean, ahead = '') {
+    const r = this.resolveAs(before, p, learn, ahead);
+    if (r || !p.maybe8 || p.lan) return r;
+    // A scan reads an 8 as "s" (and "s" is mostly a 5): a move to the fifth rank that no
+    // piece can make may be one to the eighth ("21...♖ads" is ♖ad8).
+    const rest = p.rest.replace(/([a-h])5((?:=[QRBN])?)$/, '$18$2');
+    return rest === p.rest ? null : this.resolveAs(before, { ...p, rest }, learn, ahead);
+  }
+
+  private resolveAs(before: string, p: Parsed, learn: boolean, ahead = '') {
     if (p.slot === '') return this.tryMove(before, p.rest, p.lan);
     const legal: { piece: Piece; r: NonNullable<ReturnType<Linker['tryMove']>> }[] = [];
     if (p.lan) {
@@ -600,10 +633,11 @@ export class Linker {
       const piece = r?.m.piece.toUpperCase() as Piece | 'P' | undefined;
       if (r && piece && piece !== 'P' && allowed(p.slot, this.romance()).includes(piece)) legal.push({ piece, r });
     } else
-      for (const piece of allowed(p.slot, this.romance())) {
-        const r = this.tryMove(before, piece + p.rest, null);
-        if (r) legal.push({ piece, r });
-      }
+      for (const piece of allowed(p.slot, this.romance()))
+        for (const rest of p.rest.includes(UNKNOWN_FILE) ? [...'abcdefgh'].map((f) => p.rest.replace(UNKNOWN_FILE, f)) : [p.rest]) {
+          const r = this.tryMove(before, piece + rest, null);
+          if (r) legal.push({ piece, r });
+        }
     if (!legal.length) return null;
     // an unreadable figurine: the piece that can make the move, or the one under which the
     // moves that follow make sense (never learned: it stands for different pieces)
@@ -680,6 +714,7 @@ export class Linker {
     f.epoch = this.epoch;
     f.fenEpoch.set(fen, f.epoch);
     f.lastFen = fen;
+    f.ocr = this.ocr;
     return f;
   }
 
@@ -707,6 +742,10 @@ export class Linker {
     if (!this.ocr && this.depth === 0 && looksOcr(raw)) this.ocr = true;
     const { s, at } = normalizeText(raw, this.ocr);
     const rawAt = (i: number) => at[Math.min(i, at.length - 1)];
+    // The text after a move, for reading ahead in a scratch copy. A scan's is given as
+    // printed: the copy repairs it again itself (repairing twice could spoil it), and knows
+    // from it which fives were printed "s" (see Parsed.maybe8).
+    const aheadFrom = (i: number) => (this.ocr ? raw.slice(rawAt(i), rawAt(Math.min(i + 240, s.length))) : s.slice(i, i + 240));
     /** Is the move between these positions of `s` in bold? (undefined when weights are unknown) */
     const boldAt = (from: number, to: number): boolean | undefined => {
       if (!bold) return undefined;
@@ -761,6 +800,7 @@ export class Linker {
       const numStr = m[4];
       const dots = m[5];
       const parsed = parseMove(m[6]);
+      if (this.ocr && /[sS]/.test(raw[rawAt(m.index + m[0].length - (/[+#]$/.test(m[0]) ? 2 : 1))] ?? '')) parsed.maybe8 = true;
       const num = numStr ? Number(numStr) : 0;
       if (numStr && !dots && !/\s/.test(s.slice(m.index + numStr.length, m.index + numStr.length + 1))) {
         // "12Nf3" without a dot or space – almost always not a move
@@ -826,7 +866,7 @@ export class Linker {
       const tryFrom = (cands: string[]) => {
         for (const before of cands) {
           const end = mt.index + mt[0].length;
-          const r = this.resolve(before, parsed, true, s.slice(end, end + 240));
+          const r = this.resolve(before, parsed, true, aheadFrom(end));
           if (!r) continue;
           if (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#'))) continue;
           const id = this.links.length;
@@ -869,7 +909,7 @@ export class Linker {
       let done = tryFrom(cands);
       // Moves found further afield count only when the moves after them play out from there
       // too: one legal move proves little.
-      const ahead = s.slice(m.index + m[0].length, m.index + m[0].length + 240);
+      const ahead = aheadFrom(m.index + m[0].length);
       const confirmed = (before: string) => {
         const r = this.resolve(before, parsed, false, ahead);
         if (!r || (sign && !r.m.san.endsWith(sign) && !(sign === '+' && r.m.san.endsWith('#')))) return false;
