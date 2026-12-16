@@ -85,6 +85,13 @@ before `dev` and `build` (and after `npm install`).
   remembered). On phones the board lives in a bottom sheet you drag up and down; it
   settles closed, half or full, and opens by itself when you tap a move or diagram,
   keeping the move you tapped in view.
+- **Read aloud**: the speaker button reads the book out loud from where you are, page
+  after page. Moves are said as words ("Nxf3+" is "Knight takes f3, check"; old books'
+  "P x P" is "pawn takes pawn"; scanned books' misread figurines are repaired first).
+  Pause resumes from the exact word, **Start here** starts at any word you tap, and an
+  optional highlight follows the voice word by word. Voices: the device's own, or six
+  natural ones ([Piper](https://github.com/rhasspy/piper)) made on the device, each
+  downloaded once (about 60 MB). Speed 0.75–1.5×.
 
 ## How the scanner works
 
