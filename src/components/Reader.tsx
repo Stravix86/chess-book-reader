@@ -19,7 +19,11 @@ import { fenMoveNumber, fenSide } from '../lib/chess';
 import { PositionEditor } from './PositionEditor';
 import { PanelResizer, savedRightWidth, useSheetDrag, type SheetState } from './dragPanels';
 import { SettingsMenu } from './SettingsMenu';
-import { IconBack, IconBoard, IconBookmark, IconChevronDown, IconChevronUp, IconMinus, IconPlus, IconSliders, IconToc } from './Icons';
+import { IconBack, IconBoard, IconBookmark, IconChevronDown, IconChevronUp, IconMinus, IconPlus, IconSliders, IconSpeaker, IconToc } from './Icons';
+import { ReadAloud, canReadAloud, primeSpeech } from './ReadAloud';
+import { pageText } from '../lib/pdf';
+import { loadChapter } from '../lib/epub';
+import { blocksText, htmlBlocks, pdfPageText } from '../lib/speech';
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches);
@@ -238,6 +242,32 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
       if (mobile) setLeftOpen(false);
     },
     [isPdf, mobile],
+  );
+
+  // ------------------------------------------------------------- read aloud
+  const [reading, setReading] = useState(false);
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const loadSpoken = useCallback(
+    async (u: number, fromHere: boolean): Promise<string> => {
+      if (isPdf) {
+        const page = await state.pdf!.doc.getPage(u + 1);
+        const here = fromHere && posRef.current.index === u ? Math.max(0, posRef.current.offset - 0.02) : 0;
+        return pdfPageText(await pageText(page), here);
+      }
+      const root = document.querySelector('.epub-content');
+      const scroller = document.querySelector('.epub-scroll');
+      if (fromHere && root && scroller) {
+        const blocks = htmlBlocks(root);
+        const top = scroller.getBoundingClientRect().top + 8;
+        const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > top);
+        if (blocks.length) return blocksText(blocks.slice(Math.max(0, i)));
+      }
+      const { body } = await loadChapter(state.epub!, u);
+      const blocks = htmlBlocks(body);
+      return blocksText(blocks.length ? blocks : [body]);
+    },
+    [isPdf, state.pdf, state.epub],
   );
 
   const showDiagramInBook = useCallback(
@@ -477,6 +507,20 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
               <span>/ {pageCount}</span>
             </form>
           )}
+          {canReadAloud && state.status === 'ready' && (
+            <button
+              className={`icon-btn ${reading ? 'on' : ''}`}
+              onClick={() => {
+                if (!reading) primeSpeech();
+                setReading((v) => !v);
+              }}
+              title={reading ? 'Stop reading aloud' : 'Read aloud'}
+              aria-label={reading ? 'Stop reading aloud' : 'Read aloud'}
+              aria-pressed={reading}
+            >
+              <IconSpeaker />
+            </button>
+          )}
           <button className="icon-btn" onClick={bookmarkPage} title="Bookmark this page" aria-label="Bookmark this page">
             <IconBookmark />
           </button>
@@ -595,6 +639,17 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
             onDiagram={openDiagram}
             onMove={openMove}
             onLooseMove={playLoose}
+          />
+        )}
+        {reading && state.status === 'ready' && (
+          <ReadAloud
+            unit={isPdf ? pos.index : chapter}
+            count={pageCount}
+            noun={isPdf ? 'page' : 'chapter'}
+            loadText={loadSpoken}
+            onTurn={(u) => gotoUnit(u)}
+            onClose={() => setReading(false)}
+            bottom={mobile ? sheetDrag.inset : 0}
           />
         )}
       </main>

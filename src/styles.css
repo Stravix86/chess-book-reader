@@ -3039,3 +3039,101 @@ kbd {
 .fix-status.bad {
   color: var(--danger);
 }
+
+/* ------------------------------------------------------------- read aloud */
+.read-aloud {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(560px, calc(100% - 24px));
+  display: grid;
+  gap: 8px;
+  padding: 10px 10px 8px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-ui);
+}
+.ra-line {
+  font-family: var(--font-read);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  max-height: calc(1.45em * 3);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.ra-where {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin-right: 8px;
+}
+.ra-controls { display: flex; align-items: center; gap: 4px; }
+.ra-play {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.ra-play:hover:not(:disabled) { background: var(--accent-hover); }
+.ra-play:disabled, .read-aloud .icon-btn:disabled { opacity: 0.45; cursor: default; }
+.ra-rate {
+  min-width: 48px;
+  height: 34px;
+  padding: 0 10px;
+  margin-left: 6px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 600 13px var(--font-ui);
+  cursor: pointer;
+}
+.ra-rate.on { border-color: var(--accent); color: var(--accent-text); }
+.ra-close { margin-left: auto; }
+.ra-voice-anchor { position: static; }
+.ra-voices {
+  position: absolute;
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: auto;
+  max-height: 260px;
+  overflow-y: auto;
+  display: grid;
+  padding: 6px;
+}
+.ra-voices button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: 500 14px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.ra-voices button:hover { background: var(--surface-2); }
+.ra-voices button.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 650; }
+.ra-voices small { color: var(--muted); font-size: 11px; }
+@media (max-width: 960px) {
+  .read-aloud { width: calc(100% - 16px); padding: 8px 8px 6px 12px; }
+  .ra-line { font-size: 14px; -webkit-line-clamp: 2; max-height: calc(1.45em * 2); }
+}
