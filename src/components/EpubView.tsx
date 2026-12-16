@@ -61,6 +61,7 @@ export function EpubView(props: Props) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    if (contentRef.current) delete contentRef.current.dataset.chapter;
     setError(null);
     (async () => {
       try {
@@ -71,6 +72,7 @@ export function EpubView(props: Props) {
         decorateDiagrams(body, diagrams);
         const el = contentRef.current!;
         el.replaceChildren(...Array.from(body.childNodes));
+        el.dataset.chapter = String(chapter);
         setVersion((v) => v + 1);
         setLoading(false);
       } catch (e) {

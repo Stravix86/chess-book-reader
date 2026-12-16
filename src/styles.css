@@ -2390,7 +2390,8 @@ kbd {
      makes room only once a rising sheet has arrived */
   .reader {
     --sheet-full: calc(100dvh - var(--topbar-h) - var(--sat) - var(--sab));
-    --sheet-half: min(64dvh, calc(100vw + 150px));
+    /* a smaller board on phones: the half sheet leaves most of the page to read */
+    --sheet-half: min(56dvh, calc(100vw + 90px));
     --sheet-h: 52px;
     --content-sheet-h: 52px;
   }
@@ -2530,7 +2531,7 @@ kbd {
   }
   .board-panel.compact .bp-board-row {
     /* sized for the half sheet even while closed, so opening it doesn't resize the board */
-    max-width: min(100%, calc(var(--sheet-half) - 150px));
+    max-width: min(100%, calc(var(--sheet-half) - 152px));
     margin: 0 auto;
     width: 100%;
   }
@@ -3046,40 +3047,52 @@ kbd {
   left: 50%;
   transform: translateX(-50%);
   z-index: 40;
-  width: min(560px, calc(100% - 24px));
+  width: min(540px, calc(100% - 24px));
   display: grid;
-  gap: 8px;
-  padding: 10px 10px 8px 14px;
-  border-radius: 16px;
-  background: var(--surface);
+  gap: 6px;
+  padding: 10px 8px 6px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-pop);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
   font-family: var(--font-ui);
 }
 .ra-line {
   font-family: var(--font-read);
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 14.5px;
+  line-height: 1.4;
   color: var(--text);
-  max-height: calc(1.45em * 3);
+  padding-right: 6px;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.ra-line mark {
+  background: var(--move-active);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.ra-line .muted { font-family: var(--font-ui); font-size: 13px; }
+.ra-pick-hint { font-family: var(--font-ui); font-size: 13.5px; font-weight: 600; color: var(--accent-text); }
 .ra-where {
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--accent-text);
-  margin-right: 8px;
+  margin-right: 7px;
 }
-.ra-controls { display: flex; align-items: center; gap: 4px; }
+.ra-controls { display: flex; align-items: center; gap: 2px; }
+.read-aloud .icon-btn { width: 36px; height: 36px; }
 .ra-play {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  flex: none;
   border-radius: 50%;
   border: 0;
   display: grid;
@@ -3089,51 +3102,129 @@ kbd {
   cursor: pointer;
 }
 .ra-play:hover:not(:disabled) { background: var(--accent-hover); }
+.ra-play .spinner { border-color: color-mix(in srgb, var(--accent-ink) 35%, transparent); border-top-color: var(--accent-ink); }
 .ra-play:disabled, .read-aloud .icon-btn:disabled { opacity: 0.45; cursor: default; }
-.ra-rate {
-  min-width: 48px;
-  height: 34px;
+.ra-chip {
+  height: 30px;
   padding: 0 10px;
-  margin-left: 6px;
+  margin-left: 4px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border-radius: 99px;
-  border: 1px solid var(--border);
+  border: 0;
   background: var(--surface-2);
   color: var(--text-2);
-  font: 600 13px var(--font-ui);
+  font: 600 12.5px var(--font-ui);
+  white-space: nowrap;
   cursor: pointer;
 }
-.ra-rate.on { border-color: var(--accent); color: var(--accent-text); }
+.ra-chip:hover { background: var(--surface-3); }
+.ra-chip.on { background: var(--accent-soft); color: var(--accent-text); }
 .ra-close { margin-left: auto; }
-.ra-voice-anchor { position: static; }
-.ra-voices {
+.ra-menu-anchor { display: contents; }
+.ra-menu {
   position: absolute;
   top: auto;
   right: 0;
-  bottom: calc(100% + 8px);
   left: 0;
+  bottom: calc(100% + 8px);
   width: auto;
-  max-height: 260px;
+  max-height: min(60vh, 460px);
   overflow-y: auto;
+  padding: 8px;
   display: grid;
-  padding: 6px;
+  gap: 2px;
 }
-.ra-voices button {
+.ra-toggle {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 8px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  font: 600 14px var(--font-ui);
+  color: var(--text);
+  cursor: pointer;
+}
+.ra-toggle > span { flex: 1; display: grid; gap: 2px; }
+.ra-toggle small, .ra-menu-head small { font-weight: 450; font-size: 12px; color: var(--muted); letter-spacing: 0; text-transform: none; }
+.ra-toggle input {
+  appearance: none;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.ra-toggle input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+.ra-toggle input:checked { background: var(--accent); }
+.ra-toggle input:checked::after { transform: translateX(16px); }
+.ra-menu-head {
+  display: grid;
+  gap: 2px;
+  padding: 10px 10px 4px;
+  font: 700 11px var(--font-ui);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.ra-voices { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px; padding: 2px 4px 6px; }
+.ra-voice {
+  display: grid;
+  gap: 1px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   background: none;
   color: var(--text);
-  font: 500 14px var(--font-ui);
+  font: 600 13.5px var(--font-ui);
   text-align: left;
   cursor: pointer;
 }
-.ra-voices button:hover { background: var(--surface-2); }
-.ra-voices button.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 650; }
-.ra-voices small { color: var(--muted); font-size: 11px; }
+.ra-voice:hover { background: var(--surface-2); }
+.ra-voice.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.ra-voice small { color: var(--muted); font-size: 11.5px; font-weight: 450; }
+
+/* the highlight that follows the voice */
+.ra-hl { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.ra-hl span { position: absolute; border-radius: 3px; mix-blend-mode: multiply; }
+.ra-hl-sent { background: rgba(255, 205, 60, 0.16); }
+.ra-hl-word { background: rgba(255, 186, 30, 0.5); transition: left 0.08s, top 0.08s, width 0.08s; }
+.pdf-scroll.dim .ra-hl span { mix-blend-mode: normal; }
+.pdf-scroll.dim .ra-hl-sent { background: rgba(255, 205, 60, 0.12); }
+.pdf-scroll.dim .ra-hl-word { background: rgba(255, 190, 40, 0.35); }
+::highlight(ra-sent) { background-color: rgba(255, 205, 60, 0.18); }
+::highlight(ra-word) { background-color: rgba(255, 186, 30, 0.5); }
+.ra-picking .content { cursor: text; }
+.ra-picking .pdf-page, .ra-picking .epub-content { outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+.read-aloud.is-picking { border-color: var(--accent); }
+
 @media (max-width: 960px) {
-  .read-aloud { width: calc(100% - 16px); padding: 8px 8px 6px 12px; }
-  .ra-line { font-size: 14px; -webkit-line-clamp: 2; max-height: calc(1.45em * 2); }
+  .read-aloud {
+    width: calc(100% - 16px);
+    padding: 8px 4px 4px 12px;
+    gap: 4px;
+    border-radius: 16px;
+  }
+  .ra-line { font-size: 13.5px; -webkit-line-clamp: 1; line-clamp: 1; }
+  .read-aloud .icon-btn { width: 34px; height: 34px; }
+  .ra-play { width: 38px; height: 38px; }
+  .ra-chip { height: 28px; padding: 0 9px; margin-left: 2px; font-size: 12px; }
+  .ra-voices { grid-template-columns: 1fr 1fr; }
 }

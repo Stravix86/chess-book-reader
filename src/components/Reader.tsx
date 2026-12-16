@@ -22,8 +22,6 @@ import { SettingsMenu } from './SettingsMenu';
 import { IconBack, IconBoard, IconBookmark, IconChevronDown, IconChevronUp, IconMinus, IconPlus, IconSliders, IconSpeaker, IconToc } from './Icons';
 import { ReadAloud, canReadAloud, primeSpeech } from './ReadAloud';
 import { pageText } from '../lib/pdf';
-import { loadChapter } from '../lib/epub';
-import { blocksText, htmlBlocks, pdfPageText } from '../lib/speech';
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches);
@@ -246,29 +244,7 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
 
   // ------------------------------------------------------------- read aloud
   const [reading, setReading] = useState(false);
-  const posRef = useRef(pos);
-  posRef.current = pos;
-  const loadSpoken = useCallback(
-    async (u: number, fromHere: boolean): Promise<string> => {
-      if (isPdf) {
-        const page = await state.pdf!.doc.getPage(u + 1);
-        const here = fromHere && posRef.current.index === u ? Math.max(0, posRef.current.offset - 0.02) : 0;
-        return pdfPageText(await pageText(page), here);
-      }
-      const root = document.querySelector('.epub-content');
-      const scroller = document.querySelector('.epub-scroll');
-      if (fromHere && root && scroller) {
-        const blocks = htmlBlocks(root);
-        const top = scroller.getBoundingClientRect().top + 8;
-        const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > top);
-        if (blocks.length) return blocksText(blocks.slice(Math.max(0, i)));
-      }
-      const { body } = await loadChapter(state.epub!, u);
-      const blocks = htmlBlocks(body);
-      return blocksText(blocks.length ? blocks : [body]);
-    },
-    [isPdf, state.pdf, state.epub],
-  );
+  const pdfText = useCallback(async (u: number) => pageText(await state.pdf!.doc.getPage(u + 1)), [state.pdf]);
 
   const showDiagramInBook = useCallback(
     (d: Diagram) => {
@@ -643,10 +619,11 @@ function ReaderInner({ session, onExit }: { session: BookSession; onExit: () => 
         )}
         {reading && state.status === 'ready' && (
           <ReadAloud
+            format={isPdf ? 'pdf' : 'epub'}
             unit={isPdf ? pos.index : chapter}
+            offset={pos.offset}
             count={pageCount}
-            noun={isPdf ? 'page' : 'chapter'}
-            loadText={loadSpoken}
+            pdfText={pdfText}
             onTurn={(u) => gotoUnit(u)}
             onClose={() => setReading(false)}
             bottom={mobile ? sheetDrag.inset : 0}
